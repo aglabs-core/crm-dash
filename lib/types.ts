@@ -20,6 +20,8 @@ export type ContactOrigin = 'web' | 'prospeccao' | 'whatsapp' | 'email' | 'manua
 
 /** Product account lifecycle, independent of the commercial funnel. */
 export type AccountStatus = 'trial' | 'trial_encerrado' | 'ativo' | 'cancelado';
+/** Etapa de uso da conta no produto; só avança (cadastrada < configurada < primeira_reserva). */
+export type AccountActivation = 'cadastrada' | 'configurada' | 'primeira_reserva';
 
 /** Gateways de pagamento que alimentam o CRM automaticamente. */
 export type Gateway = 'stripe' | 'asaas' | 'mercadopago' | 'cakto';
@@ -98,6 +100,8 @@ export type Contact = {
   account_status?: AccountStatus | null;
   account_ref?: string | null;
   account_updated_at?: string | null;
+  account_activation?: AccountActivation | null;
+  account_activation_at?: string | null;
   created_at?: string;
   updated_at?: string;
 };

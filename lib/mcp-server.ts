@@ -58,10 +58,12 @@ export type McpTask = {
 export type McpContact = {
   id: string; name: string | null; company: string | null; status: string; produto: string | null; origin: string | null;
   prospecting_pool: boolean | null; account_status: string | null; amount: number | null; expected_close_date: string | null;
+  /** Etapa de uso da conta no produto; ausente enquanto a migration não estiver aplicada. */
+  account_activation?: string | null;
   has_email: boolean; has_whatsapp: boolean; created_at: string; updated_at: string | null;
 };
 export type McpActivity = { type: string; channel: string | null; content: string | null; created_at: string };
-export type McpFunnelContact = { status: string; prospecting_pool: boolean | null; created_at: string; produto?: string | null; account_status?: string | null };
+export type McpFunnelContact = { status: string; prospecting_pool: boolean | null; created_at: string; produto?: string | null; account_status?: string | null; account_activation?: string | null };
 /** Linha do registro único de e-mails sem endereço, assunto ou corpo: só o necessário para contar o funil. */
 export type McpEmailRow = {
   direction: 'outbound' | 'inbound'; category: string; source_key: string; product: string | null; status: string; campaign_id: string | null;
@@ -70,11 +72,13 @@ export type McpEmailRow = {
 
 /** Tudo que o servidor precisa do banco. Implementação real em `mcp-store.ts`; os testes usam uma falsa. */
 export type CrmStore = {
-  actionContacts(): Promise<Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'updated_at'>[]>;
+  actionContacts(): Promise<Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'account_activation' | 'updated_at'>[]>;
   funnelContacts(): Promise<McpFunnelContact[]>;
   paymentsSince(iso?: string): Promise<PaymentTransaction[]>;
   pendingTasks(): Promise<McpTask[]>;
   searchContacts(term: string, limit: number): Promise<McpContact[]>;
+  /** Contatos com conta em algum produto (account_status preenchido), sem e-mail nem telefone. */
+  accountContacts(): Promise<McpContact[]>;
   contact(id: string): Promise<McpContact | null>;
   contactActivities(id: string, limit: number): Promise<McpActivity[]>;
   contactPayments(id: string): Promise<PaymentTransaction[]>;
@@ -177,7 +181,7 @@ const taskView = (t: McpTask, today: string) => ({
 });
 const contactView = (c: McpContact) => ({
   id: c.id, nome: c.name, empresa: c.company, etapa: c.status, produto: c.produto, origem: c.origin,
-  prospeccao: !!c.prospecting_pool, conta_no_produto: c.account_status, valor_estimado: c.amount,
+  prospeccao: !!c.prospecting_pool, conta_no_produto: c.account_status, ativacao_no_produto: c.account_activation ?? null, valor_estimado: c.amount,
   previsao_fechamento: c.expected_close_date, tem_email: c.has_email, tem_whatsapp: c.has_whatsapp,
   criado_em: c.created_at, atualizado_em: c.updated_at,
 });
@@ -195,6 +199,15 @@ const ACCOUNT_STATES = ['trial', 'trial_encerrado', 'ativo', 'cancelado'] as con
 function accounts(contacts: McpFunnelContact[]) {
   return Object.fromEntries(ACCOUNT_STATES.map((s) => [s, contacts.filter((c) => c.account_status === s).length]));
 }
+// Etapa de uso da conta: só avança. sem_registro = conta sem marco recebido (eventos anteriores ao contrato ou falha de envio).
+const ACTIVATION_STATES = ['cadastrada', 'configurada', 'primeira_reserva'] as const;
+const ACTIVATION_FILTERS = [...ACTIVATION_STATES, 'sem_registro'] as const;
+const activationOf = (c: { account_activation?: string | null }) =>
+  (ACTIVATION_STATES as readonly string[]).includes(c.account_activation ?? '') ? c.account_activation as string : 'sem_registro';
+function activations(contacts: { account_activation?: string | null }[]) {
+  return Object.fromEntries(ACTIVATION_FILTERS.map((s) => [s, contacts.filter((c) => activationOf(c) === s).length]));
+}
+const ACTIVATION_COVERAGE = 'Etapa de uso informada pelo produto: cadastrada (não configurou a agenda), configurada (agenda pronta, sem reserva) e primeira_reserva. Só avança. sem_registro é ausência de marco, não prova de que a conta não foi usada. Primeira reserva pode ser teste do próprio dono.';
 const EMAIL_CATEGORIES = ['prospeccao', 'campanha', 'automacao', 'transacional', 'atendimento'] as const;
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
 const delivered = (row: McpEmailRow) => !!row.delivered_at || ['delivered', 'opened', 'clicked', 'replied'].includes(row.status);
@@ -236,8 +249,11 @@ export const TOOLS: Tool[] = [
       const scopedTasks = tasks.filter((t) => !product || productKey(t.contact_product) === product);
       const items = buildActions(scopedContacts.map((c) => ({ ...c, name: null })), scopedTasks as unknown as Task[], [], new Date(`${localToday(now)}T12:00:00`));
       const count = (kind: string) => items.filter((item) => item.kind === kind).length;
+      const byId = new Map(scopedContacts.map((c) => [c.id, c]));
+      const trials = items.filter((item) => item.kind === 'trial').map((item) => byId.get(item.id.slice('trial:'.length))).filter((c) => !!c);
       return { produto: product, consultado_em: now.toISOString(), tarefas_vencidas: count('overdue'), testes_encerrados: count('trial'), sem_proximo_passo: count('next_step'),
-        cobertura: 'Consulta completa de contatos e tarefas pendentes. Uma pessoa pode gerar mais de uma ação. Sem próximo passo significa ausência de tarefa pendente, não ausência de conversa. Respostas de e-mail exigem crm_funil_emails e revisão no CRM. Não mede receita nem autoriza contato.', caminho: '/actions' };
+        testes_encerrados_por_ativacao: activations(trials),
+        cobertura: `Consulta completa de contatos e tarefas pendentes. Uma pessoa pode gerar mais de uma ação. Sem próximo passo significa ausência de tarefa pendente, não ausência de conversa. Respostas de e-mail exigem crm_funil_emails e revisão no CRM. Não mede receita nem autoriza contato. ${ACTIVATION_COVERAGE} Liste os nomes com crm_contas_produto.`, caminho: '/actions' };
     },
   },
   {
@@ -296,6 +312,8 @@ export const TOOLS: Tool[] = [
         clientes: count('Cliente'), clientes_inativos: count('Inativo'), contatos_a_qualificar: count('Contato'),
         base_prospeccao: contacts.length - active.length,
         contas_no_produto: accounts(contacts),
+        ativacao_no_produto: activations(contacts.filter((c) => c.account_status)),
+        testes_encerrados_por_ativacao: activations(contacts.filter((c) => c.account_status === 'trial_encerrado')),
         novos_7d: since(7), novos_30d: since(30),
         receita_total: paymentRevenue(payments.filter(p => !p.paid_at || Date.parse(p.paid_at) <= now.getTime())),
         receita_mes: paymentRevenue(monthPayments),
@@ -387,6 +405,32 @@ export const TOOLS: Tool[] = [
       const term = str(args, 'termo', 2, 80, true).replace(/[,()*%\\"']/g, ' ').replace(/\s+/g, ' ').trim();
       if (term.length < 2) throw new InvalidArgs('termo deve ter ao menos 2 letras ou números');
       return { contatos: (await store.searchContacts(term, 10)).map(contactView) };
+    },
+  },
+  {
+    name: 'crm_contas_produto', scope: 'leitura', readOnly: true, title: 'Contas do produto por situação e ativação',
+    description: 'Lista os contatos com conta num produto, filtrando pela situação da conta (trial, trial_encerrado, ativo, cancelado) e pela etapa de uso (cadastrada, configurada, primeira_reserva ou sem_registro). Sem e-mail nem telefone. Serve para separar retomadas; não autoriza contato nem envio.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['produto'],
+      properties: {
+        produto: { ...productProp, description: 'Identificador do produto, ex.: barberias' },
+        conta: { type: 'string', enum: [...ACCOUNT_STATES], description: 'Situação da conta no produto' },
+        ativacao: { type: 'string', enum: [...ACTIVATION_FILTERS], description: 'Etapa de uso; sem_registro = nenhum marco recebido' },
+        limite: { type: 'integer', minimum: 1, maximum: 100, description: 'Padrão: 50' },
+      },
+    },
+    async run(args, { store, now }) {
+      const product = productArg(args);
+      if (!product) throw new InvalidArgs('produto é obrigatório');
+      const account = args.conta === undefined ? null : oneOf(args, 'conta', ACCOUNT_STATES);
+      const stage = args.ativacao === undefined ? null : oneOf(args, 'ativacao', ACTIVATION_FILTERS);
+      const limit = args.limite === undefined ? 50 : Number(args.limite);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new InvalidArgs('limite deve ser um inteiro entre 1 e 100');
+      const rows = (await store.accountContacts()).filter((c) => productKey(c.produto) === product && (!account || c.account_status === account)
+        && (!stage || activationOf(c) === stage));
+      rows.sort((a, b) => (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at));
+      return { produto: product, conta: account, ativacao: stage, consultado_em: now.toISOString(), total: rows.length,
+        por_ativacao: activations(rows), contatos: rows.slice(0, limit).map(contactView), cobertura: ACTIVATION_COVERAGE };
     },
   },
   {

@@ -6,11 +6,12 @@
 
 | Ferramenta | Escopo | O que faz |
 | --- | --- | --- |
-| `crm_prioridades` | `leitura` | Agregados por `produto` opcional: tarefas vencidas, testes encerrados confirmados e oportunidades sem tarefa pendente. Sem nomes, IDs, assuntos ou mensagens. Consulta completa; erro nunca vira zero. Revisão humana em `/actions` |
+| `crm_prioridades` | `leitura` | Agregados por `produto` opcional: tarefas vencidas, testes encerrados confirmados (também por etapa de uso em `testes_encerrados_por_ativacao`) e oportunidades sem tarefa pendente. Sem nomes, IDs, assuntos ou mensagens. Consulta completa; erro nunca vira zero. Revisão humana em `/actions` |
 | `crm_resumo` | `leitura` | Funil por etapa (sem a base fria), contas no produto (trial, trial encerrado, ativo, cancelado), novos contatos em 7 e 30 dias, receita líquida acumulada (`receita_total`), do mês e do mês anterior, tarefas pendentes, vencidas e por responsável. Com `produto` (ex.: `barberias`), tudo filtrado por ele; sem `produto`, inclui `por_produto` |
 | `crm_funil_emails` | `leitura` | Totais dos e-mails registrados no período (`dias`, padrão 30): enviados, entregues, abertos, cliques, respostas, falhas e descadastros, com taxas sobre entregues, por categoria e por origem. Filtra por `produto` e `categoria`. Sem endereço, assunto ou conteúdo |
 | `crm_tarefas` | `leitura` | Tarefas pendentes, das mais urgentes para as menos urgentes; filtro por responsável e por situação (`vencidas`, `hoje`, `ate_hoje`) |
 | `crm_buscar_contatos` | `leitura` | Busca por nome, empresa, e-mail ou Instagram (até 10 fichas) |
+| `crm_contas_produto` | `leitura` | Contatos com conta num `produto` (obrigatório), filtrados por situação da conta (`conta`) e etapa de uso (`ativacao`: `cadastrada`, `configurada`, `primeira_reserva` ou `sem_registro`). Até 100 fichas, sem e-mail nem telefone |
 | `crm_contato` | `leitura` | Etapa, produto, últimas 8 interações, tarefas pendentes e receita do contato |
 | `crm_criar_tarefa` | `tarefas` | Cria tarefa com responsável (`maia`, `leo`, `antonio`, `tecnico`), prazo, prioridade e contato |
 | `crm_concluir_tarefa` | `tarefas` | Conclui tarefa pendente e registra o motivo em `activities` (vale para cancelada ou substituída) |
@@ -89,3 +90,11 @@ O backend de cada produto envia `POST /api/integrations/feedback` com `Authoriza
 ### Janelas de receita
 
 `receita_total` usa o histórico de pagamentos registrados, após estornos, inclusive registros sem data de pagamento. `receita_mes` e `receita_mes_anterior` usam `paid_at` e o calendário de São Paulo; registros sem data não são atribuídos a um mês. Datas futuras ficam fora dos agregados. O cartão principal do dashboard é acumulado, portanto deve ser comparado a `receita_total`, não à receita do mês. A consulta preserva o filtro por produto e não devolve transações nem identidades.
+
+## Etapa de uso da conta
+
+`contacts.account_activation` (migration `20261202190000_account_activation_stage.sql`) guarda em que ponto a conta do produto parou: `cadastrada` (não configurou a agenda), `configurada` (agenda pronta, sem reserva) ou `primeira_reserva`. Vem dos eventos de conta (`account.created`/`trial.started`, `onboarding.completed`, `first_appointment`) e só avança, mesmo com eventos fora de ordem. A migration preenche a etapa pelo histórico de `account_events`.
+
+Aparece como `ativacao_no_produto` na busca, na ficha e em `crm_contas_produto`, e por grupo em `crm_resumo` (`ativacao_no_produto`, `testes_encerrados_por_ativacao`) e em `crm_prioridades`. `sem_registro` é ausência de marco (eventos anteriores ao contrato ou falha de envio), não prova de que a conta não foi usada. Primeira reserva pode ser teste do próprio dono.
+
+Enquanto a migration não estiver aplicada, as leituras do MCP e da tela de ações seguem sem a coluna e mostram a etapa como `sem_registro`, em vez de falhar.
