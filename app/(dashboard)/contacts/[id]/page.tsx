@@ -49,7 +49,7 @@ import {
 import { ActivityTimeline } from '@/components/ActivityTimeline';
 import { ContactEmails } from '@/components/ContactEmails';
 import { ClientDocuments } from '@/components/ClientDocuments';
-import { accountStatusMeta } from '@/lib/email-ledger';
+import { accountActivationMeta, accountStatusMeta } from '@/lib/email-ledger';
 
 export default function ContactDetail() {
   const params = useParams<{ id: string }>();
@@ -167,6 +167,9 @@ export default function ContactDetail() {
                 {contact.produto && <Badge tone="purple">{productLabel(contact.produto)}</Badge>}
                 {accountStatusMeta(contact.account_status) && (
                   <Badge tone={accountStatusMeta(contact.account_status)!.tone}>{accountStatusMeta(contact.account_status)!.label}</Badge>
+                )}
+                {accountActivationMeta(contact.account_activation) && (
+                  <Badge tone={accountActivationMeta(contact.account_activation)!.tone}>{accountActivationMeta(contact.account_activation)!.label}</Badge>
                 )}
               </div>
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted">

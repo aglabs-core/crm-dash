@@ -63,6 +63,8 @@ async function setup() {
   await db.exec(await readFile('supabase/migrations/20261102203246_guard_email_ledger_bindings_20261102183000.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261102203246_guard_email_ledger_bindings_20261102183000.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261102203544_campaign_followup_review_20261102183500.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261202190000_account_activation_stage.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261202190000_account_activation_stage.sql', 'utf8'));
   const service = async <T = Record<string, unknown>>(sql: string, args: unknown[] = []) => {
     await db.exec('SET ROLE service_role');
     try { return await db.query<T>(sql, args); } finally { await db.exec('RESET ROLE'); }
@@ -400,6 +402,32 @@ test('ledger records prospecting, mirrors Brevo events, binds identity and gives
           subject: 'Seu teste terminou', sent_at: '2026-10-20T11:00:00Z', contact: { account_status: 'trial_encerrado' } } })]);
       assert.equal((await db.query<{ account_status: string }>(`SELECT account_status FROM public.contacts WHERE id='${prospect}'`)).rows[0].account_status, 'ativo');
       assert.ok((await db.query(`SELECT 1 FROM public.activities WHERE channel='sistema'`)).rows.length >= 2);
+    });
+
+    await t.test('activation stage only advances and is rebuilt from history', async () => {
+      const base = { occurred_at: '2026-10-25T10:00:00Z', product: 'barberias', account_ref: 'shop-act', account_name: 'Ativação sintética', owner_email: 'ativacao@example.invalid' };
+      const send = (event_key: string, event: string, occurred_at = base.occurred_at) =>
+        service('SELECT public.crm_ingest_account_event($1::jsonb)', [JSON.stringify({ ...base, event_key, event, occurred_at })]);
+      const stage = async () => (await db.query<{ account_activation: string | null; account_activation_at: string | null }>(
+        `SELECT account_activation, account_activation_at FROM public.contacts WHERE email='ativacao@example.invalid'`)).rows[0];
+      await send('act-1', 'account.created');
+      assert.equal((await stage()).account_activation, 'cadastrada');
+      await send('act-2', 'first_appointment', '2026-10-26T12:00:00Z');
+      // A late or re-sent earlier milestone never moves the stage back.
+      await send('act-3', 'onboarding.completed', '2026-12-02T12:00:00Z');
+      await send('act-4', 'trial.ended', '2026-11-08T12:00:00Z');
+      let row = await stage();
+      assert.equal(row.account_activation, 'primeira_reserva');
+      assert.equal(new Date(row.account_activation_at!).toISOString(), '2026-10-26T12:00:00.000Z');
+      // Reapplying the migration rebuilds a lost stage from account_events without regressing others.
+      await db.exec(`UPDATE public.contacts SET account_activation = NULL, account_activation_at = NULL WHERE email='ativacao@example.invalid'`);
+      await db.exec(await readFile('supabase/migrations/20261202190000_account_activation_stage.sql', 'utf8'));
+      row = await stage();
+      assert.equal(row.account_activation, 'primeira_reserva');
+      assert.equal(new Date(row.account_activation_at!).toISOString(), '2026-10-26T12:00:00.000Z');
+      await assert.rejects(db.query(`UPDATE public.contacts SET account_activation = 'outra' WHERE email='ativacao@example.invalid'`));
+      // Browser roles cannot call the private helpers.
+      await assert.rejects(asUser(tenant, `SELECT crm_ledger_private.activation_rank('cadastrada')`));
     });
 
     await t.test('gifted/lifetime access is active but never creates a paid customer', async () => {

@@ -45,17 +45,26 @@ function fakeStore() {
     { id: 'f2', product: 'mecard', message: 'Antigo e já tratado.', pathname: null, status: 'arquivado', occurred_at: '2026-10-01T12:00:00Z', contact: null },
   ];
   const store: CrmStore = {
-    actionContacts: async () => [{ id: CONTACT, status: 'Proposta', produto: 'barberias', prospecting_pool: false, account_status: 'trial' }],
+    actionContacts: async () => [{ id: CONTACT, status: 'Proposta', produto: 'barberias', prospecting_pool: false, account_status: 'trial' },
+      { id: 'ended-ready', status: 'Contato', produto: 'barberias', prospecting_pool: false, account_status: 'trial_encerrado', account_activation: 'configurada' },
+      { id: 'ended-unknown', status: 'Contato', produto: 'barberias', prospecting_pool: false, account_status: 'trial_encerrado' }],
     funnelContacts: async () => [
       { status: 'Proposta', prospecting_pool: false, created_at: '2026-10-20T10:00:00Z', produto: 'barberias', account_status: 'trial' },
       { status: 'Lead', prospecting_pool: false, created_at: '2026-09-01T10:00:00Z', produto: 'mecard', account_status: null },
-      { status: 'Cliente', prospecting_pool: false, created_at: '2026-08-01T10:00:00Z', produto: 'barberpro', account_status: 'ativo' },
+      { status: 'Cliente', prospecting_pool: false, created_at: '2026-08-01T10:00:00Z', produto: 'barberpro', account_status: 'ativo', account_activation: 'primeira_reserva' },
       { status: 'Arquivado', prospecting_pool: true, created_at: '2026-10-21T10:00:00Z', produto: 'barberias', account_status: null },
     ],
     // 01/10 00:30 em São Paulo ainda é outubro; 30/09 23:00 é setembro.
     paymentsSince: async () => [payment(100, '2026-10-01T03:30:00Z'), payment(50, '2026-10-01T02:00:00Z'), payment(80, '2026-10-10T12:00:00Z', 'refunded')],
     pendingTasks: async () => tasks.map((t) => ({ ...t })),
     searchContacts: async () => [contact],
+    accountContacts: async () => [
+      { ...contact, id: 'a1', name: 'Agenda pronta', account_status: 'trial_encerrado', account_activation: 'configurada', updated_at: '2026-11-01T10:00:00Z' },
+      { ...contact, id: 'a2', name: 'Sem marco', account_status: 'trial_encerrado', account_activation: null, updated_at: '2026-11-02T10:00:00Z' },
+      { ...contact, id: 'a3', name: 'Reservou', account_status: 'trial_encerrado', account_activation: 'primeira_reserva', produto: 'barberpro' },
+      { ...contact, id: 'a4', name: 'Outro produto', account_status: 'trial_encerrado', account_activation: 'configurada', produto: 'mecard' },
+      { ...contact, id: 'a5', name: 'Assinante', account_status: 'ativo', account_activation: 'primeira_reserva' },
+    ],
     contact: async (id) => (id === CONTACT ? contact : null),
     contactActivities: async () => [{ type: 'note', channel: 'email', content: 'x'.repeat(500), created_at: '2026-10-21T10:00:00Z' }],
     contactPayments: async () => [payment(100, '2026-10-01T03:30:00Z')],
@@ -120,7 +129,7 @@ test('escopos: token de leitura não vê nem chama ferramentas de escrita', asyn
   const { store } = fakeStore();
   const list = await (await handleMcp(rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, READER), { config, store: () => store, now: NOW })).json();
   const names = list.result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names, ['crm_prioridades', 'crm_metricas_produto', 'crm_resumo', 'crm_tarefas', 'crm_funil_emails', 'crm_buscar_contatos', 'crm_contato', 'crm_feedback']);
+  assert.deepEqual(names, ['crm_prioridades', 'crm_metricas_produto', 'crm_resumo', 'crm_tarefas', 'crm_funil_emails', 'crm_buscar_contatos', 'crm_contas_produto', 'crm_contato', 'crm_feedback']);
   const denied = await call('crm_criar_tarefa', { titulo: 'Teste', responsavel: 'leo' }, READER, store);
   assert.match(denied.error!.message, /escopos/);
 });
@@ -132,6 +141,8 @@ test('prioridades mantêm escopo por produto e não expõem identidades', async 
   assert.equal(result.result?.structuredContent?.sem_proximo_passo, 0);
   assert.equal(result.result?.structuredContent?.produto, 'barberias');
   assert.doesNotMatch(JSON.stringify(result), /Barbearia Sintética|11111111/);
+  assert.equal(result.result?.structuredContent?.testes_encerrados, 2);
+  assert.deepEqual(result.result?.structuredContent?.testes_encerrados_por_ativacao, { cadastrada: 0, configurada: 1, primeira_reserva: 0, sem_registro: 1 });
   const other = await call('crm_prioridades', { produto: 'mecard' }, READER, store);
   assert.equal(other.result?.structuredContent?.tarefas_vencidas, 0);
   store.actionContacts = async () => { throw new Error('private@example.test'); };
@@ -160,6 +171,8 @@ test('resumo por produto: filtra funil, contas, receita e tarefas; sem produto d
   assert.equal(product.clientes, 1);
   assert.equal(product.base_prospeccao, 1);
   assert.deepEqual(product.contas_no_produto, { trial: 1, trial_encerrado: 0, ativo: 1, cancelado: 0 });
+  assert.deepEqual(product.ativacao_no_produto, { cadastrada: 0, configurada: 0, primeira_reserva: 1, sem_registro: 1 });
+  assert.deepEqual(product.testes_encerrados_por_ativacao, { cadastrada: 0, configurada: 0, primeira_reserva: 0, sem_registro: 0 });
   assert.equal(product.receita_mes, 100);
   assert.equal(product.tarefas.pendentes, 1);
   assert.match(product.cobertura, /pagamentos registrados com este produto/);
@@ -370,4 +383,29 @@ test('task tool guidance preserves legacy assignee without recommending a paused
   assert.match(tool.description, /Léo está pausado/);
   assert.match(tool.description, /Respostas dos prospects seguem para a Maia/);
   assert.ok(tool.inputSchema.properties.responsavel.enum.includes('leo'));
+});
+
+test('contas do produto: filtra situação e ativação, inclui o código histórico e não expõe canais', async () => {
+  const ended = (await call('crm_contas_produto', { produto: 'barberias', conta: 'trial_encerrado' }, READER)).result!.structuredContent as Record<string, any>;
+  assert.equal(ended.total, 3);
+  assert.deepEqual(ended.por_ativacao, { cadastrada: 0, configurada: 1, primeira_reserva: 1, sem_registro: 1 });
+  assert.deepEqual(ended.contatos.map((c: { nome: string }) => c.nome), ['Sem marco', 'Agenda pronta', 'Reservou']);
+  assert.equal(ended.contatos[0].ativacao_no_produto, null);
+  assert.doesNotMatch(JSON.stringify(ended), /@|"email"|"whatsapp"|"phone"/);
+  const ready = (await call('crm_contas_produto', { produto: 'barberias', conta: 'trial_encerrado', ativacao: 'configurada' }, READER)).result!.structuredContent as Record<string, any>;
+  assert.deepEqual(ready.contatos.map((c: { id: string }) => c.id), ['a1']);
+  const unknown = (await call('crm_contas_produto', { produto: 'barberias', ativacao: 'sem_registro', limite: 1 }, READER)).result!.structuredContent as Record<string, any>;
+  assert.equal(unknown.total, 1);
+  assert.equal(unknown.contatos[0].id, 'a2');
+  assert.equal((await call('crm_contas_produto', {}, READER)).result?.isError, true);
+  assert.equal((await call('crm_contas_produto', { produto: 'barberias', ativacao: 'outra' }, READER)).result?.isError, true);
+});
+
+test('busca e ficha mostram a etapa de uso quando o CRM a conhece', async () => {
+  const store = fakeStore().store;
+  store.searchContacts = async () => [{ ...(await store.contact(CONTACT))!, account_activation: 'configurada' }];
+  const found = (await call('crm_buscar_contatos', { termo: 'Sint' }, READER, store)).result!.structuredContent as Record<string, any>;
+  assert.equal(found.contatos[0].ativacao_no_produto, 'configurada');
+  const card = (await call('crm_contato', { contato_id: CONTACT }, READER)).result!.structuredContent as Record<string, any>;
+  assert.equal(card.contato.ativacao_no_produto, null);
 });

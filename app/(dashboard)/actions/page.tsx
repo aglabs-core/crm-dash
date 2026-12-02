@@ -21,6 +21,8 @@ async function readPages<T>(table: string, columns: string, signal: AbortSignal)
   }
   return { rows, limited: true };
 }
+const CONTACT_COLUMNS = 'id,name,company,produto,status,prospecting_pool,account_status,account_updated_at,updated_at';
+
 export default function ActionsPage() {
   const [items, setItems] = useState<ActionItem[]>([]);
   const [product, setProduct] = useState('all');
@@ -37,7 +39,9 @@ export default function ActionsPage() {
     supabase.auth.getUser().then(({ data, error }) => {
       if (error || !data.user) throw new Error('session unavailable');
       return Promise.all([
-      readPages<Contact>('contacts', 'id,name,company,produto,status,prospecting_pool,account_status,account_updated_at,updated_at', controller.signal),
+      // account_activation chega pela migration 20261202190000; sem ela, a lista segue sem a etapa.
+      readPages<Contact>('contacts', `${CONTACT_COLUMNS},account_activation`, controller.signal)
+        .catch(() => readPages<Contact>('contacts', CONTACT_COLUMNS, controller.signal)),
       readPages<Task>('tasks', 'id,title,contact_id,due_date,status', controller.signal),
       readPages<ActionEmail>('email_messages', 'id,contact_id,product,direction,category,source_key,status,sent_at,created_at,subject,delivered_at', controller.signal),
       ]);
