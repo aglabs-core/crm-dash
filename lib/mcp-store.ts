@@ -55,6 +55,15 @@ export function supabaseCrmStore(): CrmStore | null {
   const owner = () => ownerId(client);
 
   return {
+    async technicalImplementation(id, agent) {
+      return check(await client.rpc('read_technical_implementation', { p_id: id, p_agent: agent }));
+    },
+    async recordTechnicalImplementation({ id, agent, revision, requestId, stage, evidence }) {
+      return check(await client.rpc('record_technical_implementation', {
+        p_id: id, p_agent: agent, p_expected_revision: revision, p_request_id: requestId,
+        p_stage: stage, p_evidence: evidence,
+      }));
+    },
     async actionContacts() {
       return paged<Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'updated_at'>>((from, to) => client.from('contacts').select('id,status,produto,prospecting_pool,account_status,account_updated_at,updated_at').order('id').range(from, to));
     },

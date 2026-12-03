@@ -12,7 +12,7 @@ import { buildActions } from './action-center';
 // tarefas e registra atividades. Não apaga, não exporta, não muda o estágio do
 // funil e não devolve e-mail, telefone ou documento dos contatos.
 
-export const MCP_SCOPES = ['leitura', 'tarefas', 'atividades'] as const;
+export const MCP_SCOPES = ['leitura', 'tarefas', 'atividades', 'implantacao_tecnica'] as const;
 export type McpScope = typeof MCP_SCOPES[number];
 export type McpCaller = { name: string; scopes: McpScope[] };
 type TokenEntry = McpCaller & { token: string };
@@ -85,6 +85,10 @@ export type CrmStore = {
   emailMessagesSince(iso: string): Promise<McpEmailRow[]>;
   feedback(filter: { product: string | null; status: McpFeedbackStatus | null; limit: number }): Promise<McpFeedback[]>;
   setFeedbackStatus(id: string, status: McpFeedbackStatus, actor: string): Promise<boolean>;
+  technicalImplementation(id: string, agent: string): Promise<{ etapa: number; revisao: number } | null>;
+  recordTechnicalImplementation(input: {
+    id: string; agent: string; revision: number; requestId: string; stage: number; evidence: string;
+  }): Promise<number | null>;
 };
 
 export const FEEDBACK_STATUSES = ['novo', 'lido', 'resolvido', 'arquivado'] as const;
@@ -215,7 +219,7 @@ function emailFunnel(rows: McpEmailRow[]) {
 }
 
 type Tool = {
-  name: string; scope: McpScope; title: string; description: string; readOnly: boolean; openWorld?: boolean;
+  name: string; scope: McpScope; title: string; description: string; readOnly: boolean; openWorld?: boolean; idempotent?: boolean;
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   run: (args: Args, ctx: { store: CrmStore; caller: McpCaller; now: Date }) => Promise<unknown>;
 };
@@ -225,6 +229,44 @@ const TASK_HANDOFF_GUIDANCE = 'Escolha o responsável conforme a disponibilidade
 const productProp = { type: 'string', minLength: 2, maxLength: 60, description: 'Identificador do produto, ex.: barberias, mecard. Sem ele, o CRM inteiro.' };
 
 export const TOOLS: Tool[] = [
+  {
+    name: 'crm_implantacao_tecnica', scope: 'implantacao_tecnica', readOnly: true,
+    title: 'Consultar ordem de implantação atribuída',
+    description: 'Retorna etapa e revisão da implantação designada ao agente, durante configuração, conexões ou testes.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['implantacao_id'],
+      properties: { implantacao_id: { type: 'string', format: 'uuid' } } },
+    async run(args, { store, caller }) {
+      const id = uuid(args, 'implantacao_id', true)!;
+      return await store.technicalImplementation(id, caller.name) ?? { indisponivel: true };
+    },
+  },
+  {
+    name: 'crm_registrar_progresso_tecnico', scope: 'implantacao_tecnica', readOnly: false, idempotent: true,
+    title: 'Registrar progresso de implantação atribuída',
+    description: 'Registra evidência interna na etapa técnica atual ou seguinte (2 a 4). Use a revisão atual e repita o mesmo identificador se houver retry. A equipe revisa o resumo para o cliente após a mudança de etapa.',
+    inputSchema: { type: 'object', additionalProperties: false,
+      required: ['implantacao_id', 'revisao', 'atualizacao_id', 'etapa', 'evidencia'],
+      properties: {
+        implantacao_id: { type: 'string', format: 'uuid' }, atualizacao_id: { type: 'string', format: 'uuid' },
+        revisao: { type: 'integer', minimum: 1, maximum: 2147483646 }, etapa: { type: 'integer', enum: [2, 3, 4] },
+        evidencia: { type: 'string', minLength: 1, maxLength: 500 },
+      } },
+    async run(args, { store, caller }) {
+      const allowed = ['implantacao_id', 'atualizacao_id', 'revisao', 'etapa', 'evidencia'];
+      if (Object.keys(args).some(key => !allowed.includes(key))) throw new InvalidArgs('Há campos fora do registro técnico');
+      const stage = args.etapa;
+      const revision = args.revisao;
+      if (typeof stage !== 'number' || ![2, 3, 4].includes(stage)) throw new InvalidArgs('Use uma etapa técnica de 2 a 4');
+      if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || revision > 2147483646) {
+        throw new InvalidArgs('Informe a revisão atual da implantação');
+      }
+      const id = uuid(args, 'implantacao_id', true)!;
+      const requestId = uuid(args, 'atualizacao_id', true)!;
+      const evidence = clean(str(args, 'evidencia', 1, 500, true), 'evidencia')!;
+      const saved = await store.recordTechnicalImplementation({ id, agent: caller.name, revision, requestId, stage, evidence });
+      return saved === null ? { registrada: false } : { registrada: true, revisao: saved };
+    },
+  },
   {
     name: 'crm_prioridades', scope: 'leitura', readOnly: true, title: 'Prioridades comerciais por produto',
     description: 'Contagens para triagem humana: tarefas vencidas, testes com encerramento confirmado e oportunidades sem tarefa pendente. Exclui base fria das oportunidades. Não envia mensagens nem altera etapas.',
@@ -546,7 +588,7 @@ export async function dispatch(message: RpcRequest, ctx: { store: CrmStore; call
     case 'tools/list':
       return rpcResult(id, { tools: tools.map((t) => ({
         name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-        annotations: { readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.readOnly, openWorldHint: t.openWorld ?? false },
+        annotations: { readOnlyHint: t.readOnly, destructiveHint: false, idempotentHint: t.idempotent ?? t.readOnly, openWorldHint: t.openWorld ?? false },
       })) });
     case 'tools/call': {
       const name = message.params?.name;
