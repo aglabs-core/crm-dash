@@ -17,6 +17,10 @@
 | `crm_registrar_atividade` | `atividades` | Registra nota, follow-up, suporte ou reunião que já aconteceu |
 | `crm_feedback` | `leitura` | Feedback enviado pelos apps (botão *Enviar feedback*), do mais recente ao mais antigo: produto, texto, tela de origem, status e o contato (nome, etapa, conta) quando o e-mail bate. Filtros `produto`, `status` e `limite` (até 100). Sem `status`, todos exceto arquivados. Sem e-mail ou telefone |
 | `crm_atualizar_feedback` | `atividades` | Marca um feedback como `novo`, `lido`, `resolvido` ou `arquivado`, registrando o nome do token |
+| `crm_implantacao_tecnica` | `implantacao_tecnica` | Consulta etapa e revisão de uma implantação atribuída |
+| `crm_registrar_progresso_tecnico` | `implantacao_tecnica` | Registra a evidência interna da etapa técnica de uma implantação atribuída |
+
+Para habilitar o escopo `implantacao_tecnica`, siga a [operação de implantações](implantacoes.md) para configurar a credencial e vincular a execução no CRM.
 
 Atribua tarefas conforme a disponibilidade e as responsabilidades no Vault. Léo está pausado: `leo` permanece no contrato para o histórico e compatibilidade, sem recomendação de novas atribuições. Respostas dos prospects seguem para a Maia. Criar uma tarefa não autoriza nem comprova envio de mensagem (veja *Requisitos de integridade do CRM* no vault).
 

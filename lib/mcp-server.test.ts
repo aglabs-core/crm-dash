@@ -5,7 +5,8 @@ import type { PaymentTransaction } from './types';
 
 const TOKEN = 'o'.repeat(40);
 const READER = 'r'.repeat(40);
-const config = { tokens: parseMcpTokens(`orbita:${TOKEN}:leitura,tarefas,atividades;leitor:${READER}:leitura`) };
+const INSTALLER = 'i'.repeat(40);
+const config = { tokens: parseMcpTokens(`orbita:${TOKEN}:leitura,tarefas,atividades;leitor:${READER}:leitura;hermes-tecnico:${INSTALLER}:implantacao_tecnica`) };
 const NOW = new Date('2026-10-23T15:00:00Z'); // 12h em São Paulo
 const CONTACT = '11111111-1111-4111-8111-111111111111';
 const T1 = '44444444-4444-4444-8444-444444444444';
@@ -45,6 +46,8 @@ function fakeStore() {
     { id: 'f2', product: 'mecard', message: 'Antigo e já tratado.', pathname: null, status: 'arquivado', occurred_at: '2026-10-01T12:00:00Z', contact: null },
   ];
   const store: CrmStore = {
+    technicalImplementation: async () => null,
+    recordTechnicalImplementation: async () => null,
     actionContacts: async () => [{ id: CONTACT, status: 'Proposta', produto: 'barberias', prospecting_pool: false, account_status: 'trial' }],
     funnelContacts: async () => [
       { status: 'Proposta', prospecting_pool: false, created_at: '2026-10-20T10:00:00Z', produto: 'barberias', account_status: 'trial' },
@@ -86,6 +89,25 @@ async function call(name: string, args: unknown, token = TOKEN, store = fakeStor
   const res = await handleMcp(rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token), { config, store: () => store, now: NOW });
   return (await res.json()) as { result?: { isError: boolean; structuredContent?: Record<string, unknown>; content: { text: string }[] }; error?: { message: string } };
 }
+
+test('Hermes usa somente o escopo e a identidade autenticada da implantação', async () => {
+  const { store } = fakeStore();
+  store.technicalImplementation = async (id, agent) => id === T1 && agent === 'hermes-tecnico' ? { etapa: 3, revisao: 2 } : null;
+  store.recordTechnicalImplementation = async (input) => {
+    assert.deepEqual(input, { id: T1, agent: 'hermes-tecnico', revision: 2, requestId: F1, stage: 4, evidence: 'QA interno concluído' });
+    return 3;
+  };
+  const args = { implantacao_id: T1, atualizacao_id: F1, revisao: 2, etapa: 4, evidencia: 'QA interno concluído' };
+  assert.match((await call('crm_implantacao_tecnica', args, READER, store)).error!.message, /fora dos escopos/);
+  assert.match((await call('crm_contato', { id: CONTACT }, INSTALLER, store)).error!.message, /fora dos escopos/);
+  const read = await call('crm_implantacao_tecnica', { implantacao_id: T1 }, INSTALLER, store);
+  assert.deepEqual(read.result?.structuredContent, { etapa: 3, revisao: 2 });
+  const write = await call('crm_registrar_progresso_tecnico', args, INSTALLER, store);
+  assert.deepEqual(write.result?.structuredContent, { registrada: true, revisao: 3 });
+  for (const extra of [{ etapa: 5 }, { aceite: true }, { pagamento: 'pago' }, { resumo: 'Texto externo' }, { agent: 'outro' }]) {
+    assert.equal((await call('crm_registrar_progresso_tecnico', { ...args, ...extra }, INSTALLER, store)).result?.isError, true);
+  }
+});
 
 test('tokens: formato, tamanho mínimo e escopos conhecidos', () => {
   assert.deepEqual(parseMcpTokens(`a:${TOKEN}:leitura`), []); // nome curto demais
