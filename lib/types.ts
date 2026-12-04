@@ -24,8 +24,8 @@ export type AccountStatus = 'trial' | 'trial_encerrado' | 'ativo' | 'cancelado';
 /** Gateways de pagamento que alimentam o CRM automaticamente. */
 export type Gateway = 'stripe' | 'asaas' | 'mercadopago' | 'cakto';
 
-/** Ledger origins; manual receipts are not webhook gateways. */
-export type PaymentSource = Gateway | 'pix' | '99freelas';
+/** Ledger origins include receipts matched by the Inter installment flow. */
+export type PaymentSource = Gateway | 'pix' | '99freelas' | 'inter';
 
 export type PaymentTransaction = {
   id: string;
