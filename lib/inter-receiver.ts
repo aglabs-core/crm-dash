@@ -3,7 +3,7 @@ import { readLimitedJson } from './brevo-receiver';
 import { interCode, interObject } from './inter-bank';
 import { interRuntime, reconcileInterCode } from './inter-installments';
 
-type Receiver = { token: string; account?: string; reconcile: (code: string) => Promise<string> };
+type Receiver = { token: string; account?: string; reconcile?: (code: string) => Promise<string> };
 const response = (status: number, body: object) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
 export async function receiveInterNotice(request: Request, receiver: Receiver) {
@@ -22,6 +22,8 @@ export async function receiveInterNotice(request: Request, receiver: Receiver) {
       (body.codes.length > 0 && receiver.account && body.account !== receiver.account)) return response(400, { error: 'Invalid notice' });
   const codes = [...new Set(body.codes.map(interCode))];
   if (!codes.every(code => code !== null)) return response(400, { error: 'Invalid notice' });
+  if (codes.length === 0) return response(200, { outcomes: {} });
+  if (!receiver.reconcile) return response(503, { error: 'Reconciliation unavailable' });
 
   try {
     const outcomes: Record<string, number> = {};
@@ -36,10 +38,12 @@ export async function receiveInterNotice(request: Request, receiver: Receiver) {
 }
 
 export async function handleInterNotice(request: Request) {
-  try {
-    const config = interRuntime();
-    if (config) return receiveInterNotice(request, { token: process.env.INTER_RECONCILE_TOKEN ?? '', account: config.account,
-      reconcile: code => reconcileInterCode(config, code) });
-  } catch { /* the route exposes only a generic error for configuration failures */ }
-  return response(503, { error: 'Receiver unavailable' });
+  let config: ReturnType<typeof interRuntime>;
+  try { config = interRuntime(); }
+  catch { config = undefined; }
+  return receiveInterNotice(request, {
+    token: process.env.INTER_RECONCILE_TOKEN ?? '',
+    account: config?.account,
+    reconcile: config && (code => reconcileInterCode(config, code)),
+  });
 }

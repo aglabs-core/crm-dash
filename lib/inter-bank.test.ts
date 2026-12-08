@@ -66,6 +66,9 @@ test('n8n extracts a deduplicated list of IDs and the CRM ignores financial data
   const post = (body: unknown, secret = token) => new Request('https://crm.test', { method: 'POST',
     headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal((await receiveInterNotice(post(payload, 'bad-secret'), receiver)).status, 401);
+  assert.equal((await receiveInterNotice(post({ codes: [] }, 'bad-secret'), { token })).status, 401);
+  assert.deepEqual(await (await receiveInterNotice(post({ codes: [] }), { token })).json(), { outcomes: {} });
+  assert.equal((await receiveInterNotice(post(payload), { token })).status, 503);
   assert.equal((await receiveInterNotice(post({ ...payload, account: '000001' }), receiver)).status, 400);
   assert.equal((await receiveInterNotice(post({ ...payload, codes: [code, 'invalid'] }), receiver)).status, 400);
   assert.deepEqual(visited, []);

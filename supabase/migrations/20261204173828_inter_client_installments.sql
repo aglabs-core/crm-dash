@@ -2,6 +2,9 @@
 -- Link each monthly installment to the existing contact before issuing at Inter.
 -- Reconcile into the ledger atomically, without invoking sales onboarding.
 
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '45s';
+
 ALTER TABLE public.payment_transactions DROP CONSTRAINT IF EXISTS payment_transactions_gateway_check;
 ALTER TABLE public.payment_transactions ADD CONSTRAINT payment_transactions_gateway_check
   CHECK (gateway IN ('stripe', 'asaas', 'mercadopago', 'cakto', 'pix', '99freelas', 'inter'));
