@@ -13,6 +13,29 @@ import { readAllPages } from './pagination';
 // CRM_OWNER_USER_ID ou, sem ela, do único registro de admin_users.
 
 const CONTACT_COLUMNS = 'id,name,company,status,produto,origin,prospecting_pool,account_status,amount,expected_close_date,email,whatsapp,phone,created_at,updated_at';
+
+// contacts.account_activation chega pela migration 20261202190000. Enquanto ela
+// não estiver aplicada, as leituras seguem sem a coluna em vez de falhar: a
+// etapa aparece como sem_registro, nunca como erro do MCP inteiro.
+let activationColumn = true;
+const isMissingActivation = (error: unknown) => /account_activation/.test(String((error as Error)?.message ?? ''));
+async function withActivation<T>(read: (column: string) => Promise<T>): Promise<T> {
+  if (activationColumn) {
+    try { return await read(',account_activation'); } catch (error) {
+      if (!isMissingActivation(error)) throw error;
+      activationColumn = false;
+    }
+  }
+  return read('');
+}
+// Colunas montadas em tempo de execução não passam pelo parser de tipos do
+// supabase-js; o formato da linha é o declarado em cada chamada.
+type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
+type One<T> = PromiseLike<{ data: T | null; error: { message: string } | null }>;
+const typedPage = <T>(query: unknown) => query as Page<T>;
+const typedOne = <T>(query: unknown) => query as One<T>;
+type FunnelRow = { status: string; prospecting_pool: boolean | null; created_at: string; produto: string | null; account_status: string | null; account_activation?: string | null };
+type ActionRow = Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'account_activation' | 'updated_at'>;
 const TASK_COLUMNS = 'id,title,description,due_date,priority,status,assigned_to,contact_id,created_at,contacts(name,produto)';
 const EMAIL_COLUMNS = 'direction,category,source_key,product,status,campaign_id,sent_at,delivered_at,opened_at,clicked_at,replied_at';
 
@@ -56,10 +79,10 @@ export function supabaseCrmStore(): CrmStore | null {
 
   return {
     async actionContacts() {
-      return paged<Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'updated_at'>>((from, to) => client.from('contacts').select('id,status,produto,prospecting_pool,account_status,account_updated_at,updated_at').order('id').range(from, to));
+      return withActivation((extra) => paged<ActionRow>((from, to) => typedPage<ActionRow>(client.from('contacts').select('id,status,produto,prospecting_pool,account_status,account_updated_at,updated_at' + extra).order('id').range(from, to))));
     },
     async funnelContacts() {
-      return paged((from, to) => client.from('contacts').select('status,prospecting_pool,created_at,produto,account_status').order('id').range(from, to));
+      return withActivation((extra) => paged<FunnelRow>((from, to) => typedPage<FunnelRow>(client.from('contacts').select('status,prospecting_pool,created_at,produto,account_status' + extra).order('id').range(from, to))));
     },
     async paymentsSince(iso) {
       return paged<PaymentTransaction>((from, to) => {
@@ -73,13 +96,18 @@ export function supabaseCrmStore(): CrmStore | null {
     },
     async searchContacts(term, limit) {
       const like = `%${term}%`;
-      const rows = check(await client.from('contacts').select(CONTACT_COLUMNS)
+      const rows = await withActivation(async (extra) => check(await typedPage<ContactRow>(client.from('contacts').select(CONTACT_COLUMNS + extra)
         .or(`name.ilike.${like},company.ilike.${like},email.ilike.${like},instagram.ilike.${like}`)
-        .order('updated_at', { ascending: false, nullsFirst: false }).limit(limit)) as ContactRow[];
+        .order('updated_at', { ascending: false, nullsFirst: false }).limit(limit))) ?? []);
+      return rows.map(toContact);
+    },
+    async accountContacts() {
+      const rows = await withActivation((extra) => paged<ContactRow>((from, to) => typedPage<ContactRow>(client.from('contacts').select(CONTACT_COLUMNS + extra)
+        .not('account_status', 'is', null).order('id').range(from, to))));
       return rows.map(toContact);
     },
     async contact(id) {
-      const row = check(await client.from('contacts').select(CONTACT_COLUMNS).eq('id', id).maybeSingle()) as ContactRow | null;
+      const row = await withActivation(async (extra) => check(await typedOne<ContactRow>(client.from('contacts').select(CONTACT_COLUMNS + extra).eq('id', id).maybeSingle())));
       return row ? toContact(row) : null;
     },
     async contactActivities(id, limit) {

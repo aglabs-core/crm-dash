@@ -1,4 +1,5 @@
 import type { Contact, Task } from './types';
+import { accountActivationMeta } from './email-ledger';
 
 export const ACTION_LABELS = {
   overdue: 'Tarefas vencidas',
@@ -33,7 +34,8 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
     if (contact.prospecting_pool || ['Arquivado', 'Inativo'].includes(contact.status)) continue;
     const base = { product: contact.produto || 'sem produto', title: contact.name || contact.company || 'Contato', href: `/contacts/${contact.id}` };
     if (contact.account_status === 'trial_encerrado' && contact.status !== 'Cliente') {
-      actions.push({ ...base, id: `trial:${contact.id}`, kind: 'trial', detail: 'Encerramento confirmado pelo aplicativo · revisar conta e histórico', at: contact.account_updated_at || null });
+      const activation = accountActivationMeta(contact.account_activation)?.label;
+      actions.push({ ...base, id: `trial:${contact.id}`, kind: 'trial', detail: `Encerramento confirmado pelo aplicativo${activation ? ` · ${activation}` : ''} · revisar conta e histórico`, at: contact.account_updated_at || null });
     }
     if (['Lead', 'Contatado', 'Atendimento', 'Proposta', 'Pagamento'].includes(contact.status) && !pending.has(contact.id)) {
       actions.push({ ...base, id: `next:${contact.id}`, kind: 'next_step', detail: `${contact.status} · sem tarefa manual pendente${contact.produto === 'barberias' && lifecycleDelivered.has(contact.id) ? ' · e-mail do ciclo de teste entregue; conferir histórico antes de nova abordagem' : ''}`, at: contact.updated_at || null });

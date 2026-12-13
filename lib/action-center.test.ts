@@ -32,3 +32,9 @@ test('automatic sends cannot hide a reply, human outbound can, and products stay
   assert.equal(buildActions([contact('c')], [], [inbound, { ...outbound, product: 'mecard' }], now).filter((a) => a.kind === 'reply').length, 1);
   for (const status of ['scheduled', 'failed', 'bounced']) assert.equal(buildActions([contact('c')], [], [inbound, { ...outbound, status }], now).filter((a) => a.kind === 'reply').length, 1);
 });
+test('trial review names the activation stage only when the product reported it', () => {
+  const [ready] = buildActions([contact('r', { status: 'Arquivado' }), contact('t', { status: 'Contato', account_status: 'trial_encerrado', account_activation: 'configurada' })], [], [], now).filter((a) => a.kind === 'trial');
+  assert.equal(ready.detail, 'Encerramento confirmado pelo aplicativo · Agenda pronta, sem reserva · revisar conta e histórico');
+  const [unknown] = buildActions([contact('u', { status: 'Contato', account_status: 'trial_encerrado' })], [], [], now).filter((a) => a.kind === 'trial');
+  assert.equal(unknown.detail, 'Encerramento confirmado pelo aplicativo · revisar conta e histórico');
+});
