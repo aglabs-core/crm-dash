@@ -89,3 +89,11 @@ const ACCOUNT: Record<string, { label: string; tone: Tone }> = {
   cancelado: { label: 'Assinatura cancelada', tone: 'red' },
 };
 export const accountStatusMeta = (status: string | null | undefined) => (status ? ACCOUNT[status] : undefined);
+
+const ACTIVATION: Record<string, { label: string; tone: Tone }> = {
+  cadastrada: { label: 'Não configurou a agenda', tone: 'gray' },
+  configurada: { label: 'Agenda pronta, sem reserva', tone: 'amber' },
+  primeira_reserva: { label: 'Já recebeu reserva', tone: 'emerald' },
+};
+/** Etapa de uso da conta no produto (Barberias), alimentada pelos eventos de conta. */
+export const accountActivationMeta = (stage: string | null | undefined) => (stage ? ACTIVATION[stage] : undefined);
