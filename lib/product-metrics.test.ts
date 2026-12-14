@@ -71,3 +71,14 @@ test('registered applications have separate fixed origins and explicit unknown m
     }
   } finally { globalThis.fetch = fetcher; if (original === undefined) delete process.env.APP_METRICS_SOURCES; else process.env.APP_METRICS_SOURCES = original; }
 });
+
+test('coorte do Barberias preserva só contagens, janela e fração coerentes', () => {
+  const generatedAt = '2026-11-30T12:00:00.000Z';
+  const bookingCohort = { version:1, basis:'account_created_at_first_appointment_record', observationDays:7, from:'2026-10-31T12:00:00.000Z', to:generatedAt, accounts:2, maturedAccounts:1, observingAccounts:1, firstAppointmentWithin7d:1, rate:1 };
+  const value = { ...snapshot(), generatedAt, window: { from:'2026-01-01T00:00:00.000Z', to:generatedAt }, bookingCohort };
+  const validate = (change: Record<string,unknown>) => validateSnapshot({ ...value, bookingCohort:{ ...bookingCohort, ...change } }, 'barberias', Date.parse(generatedAt));
+  assert.deepEqual(validate({ extra:'privado' }).bookingCohort, bookingCohort);
+  assert.equal(validate({ maturedAccounts:0, observingAccounts:2, firstAppointmentWithin7d:0, rate:null }).bookingCohort?.rate, null);
+  for (const bad of [{ accounts:3 }, { from:generatedAt }, { to:'2026-11-29T12:00:00Z' }, { maturedAccounts:-1 }, { observingAccounts:2 }, { firstAppointmentWithin7d:2 }, { observationDays:14 }, { rate:0.5 }, { rate:null }, { rate:'1' }, { version:2 }, { basis:'other' }]) assert.throws(() => validate(bad));
+  assert.equal(validateSnapshot(snapshot(), 'barberias').bookingCohort, undefined);
+});

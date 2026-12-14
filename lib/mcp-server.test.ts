@@ -409,3 +409,52 @@ test('busca e ficha mostram a etapa de uso quando o CRM a conhece', async () => 
   const card = (await call('crm_contato', { contato_id: CONTACT }, READER)).result!.structuredContent as Record<string, any>;
   assert.equal(card.contato.ativacao_no_produto, null);
 });
+
+test('abertura depois de falha sem recibo não vira entrega e a taxa usa só a população entregue', async () => {
+  const { store } = fakeStore();
+  const at = '2026-10-20T12:01:00Z';
+  const base: McpEmailRow = { direction: 'outbound', category: 'prospeccao', source_key: 'campanha.antiga', product: 'barberias', status: 'opened', campaign_id: null, sent_at: at, delivered_at: null, opened_at: at, clicked_at: null, replied_at: null };
+  const bounce = { ...base, bounced_at: at, clicked_at: at };
+  store.emailMessagesSince = async () => [bounce, { ...base, delivered_at: at }, { ...base, opened_at:null, status:'soft_bounced', bounced_at: at }];
+  const x = (await call('crm_funil_emails', { dias: 30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  for (const f of [x.total, x.por_categoria.prospeccao, x.por_origem[0]]) {
+    assert.equal(f.entregues, 1);
+    assert.equal(f.falhas, 2);
+    assert.equal(f.entregues_com_data, 1);
+    assert.equal(f.sinais_sem_entrega, 1);
+    assert.equal(f.taxa_abertura, 100);
+    assert.equal(f.taxa_clique, 0);
+  }
+  assert.equal(x.entregues_sem_resposta, 1);
+  assert.equal(x.aguardando_entrega, 0);
+  assert.equal(x.falhas_temporarias, 1);
+});
+
+test('não inventa recibo para status legado e separa falha anterior de entrega posterior', async () => {
+  const { store } = fakeStore();
+  const base: McpEmailRow = { direction: 'outbound', category: 'transacional', source_key: 'email.antigo', product: 'barberias', status: 'clicked', campaign_id: null, sent_at: '2026-10-20T09:00:00Z', delivered_at: null, opened_at: null, clicked_at: '2026-10-22T09:00:00Z', replied_at: null };
+  store.emailMessagesSince = async () => [base, { ...base, bounced_at: base.sent_at, delivered_at: '2026-10-21T09:00:00Z' }, { ...base, delivered_at: base.sent_at, bounced_at: '2026-10-21T09:00:00Z' }];
+  const x = (await call('crm_funil_emails', { dias:30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  assert.equal(x.total.entregues, 2);
+  assert.equal(x.total.entregues_com_data, 1);
+  assert.equal(x.total.falhas, 1);
+  assert.equal(x.total.sinais_sem_entrega, 1);
+  assert.equal(x.total.taxa_clique, 100);
+});
+
+test('receita sem data reconcilia com o total sem entrar nos meses ou vazar registros', async () => {
+  const { store } = fakeStore();
+  store.paymentsSince = async () => [
+    { currency:'BRL', status:'paid', net_amount: 10.95, paid_at: null },
+    { currency:'BRL', status:'paid', net_amount: 19.05, paid_at: '2026-10-20T00:00:00Z' },
+    { currency:'BRL', status:'refunded', net_amount: 55, paid_at: null },
+    { currency:'USD', status:'paid', net_amount: 40, paid_at: null },
+    { currency:'BRL', status:'paid', net_amount: 17, paid_at: '2027-01-01T00:00:00Z' },
+  ] as PaymentTransaction[];
+  const x = (await call('crm_resumo', {}, READER, store)).result!.structuredContent as Record<string, unknown>;
+  assert.equal(x.receita_total, 30);
+  assert.equal(x.receita_sem_data, 10.95);
+  assert.equal(x.pagamentos_sem_data, 1);
+  assert.equal(x.receita_mes, 19.05);
+  assert.equal(x.receita_mes_anterior, 0);
+});

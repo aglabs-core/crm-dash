@@ -34,7 +34,8 @@ import {
 } from 'recharts';
 import { supabase } from '@/lib/supabase';
 import type { Contact, PaymentTransaction, Task } from '@/lib/types';
-import { paymentMonthRevenue, paymentProducts, paymentRevenue } from '@/lib/payment-analytics';
+import { businessMonth } from '@/lib/financial-calendar';
+import { recordedPayments, paymentMonthRevenue, paymentProducts, paymentRevenue } from '@/lib/payment-analytics';
 import { loadPaymentTransactions } from '@/lib/payment-data';
 import {
   pipelineValue,
@@ -126,14 +127,14 @@ export default function Dashboard() {
   const m = useMemo(() => {
     const funnelContacts = salesContacts(contacts);
     const now = new Date();
-    const curM = now.getMonth();
-    const curY = now.getFullYear();
-    const prev = new Date(curY, curM - 1, 1);
+    const [curY, month] = businessMonth(now)!.split('-').map(Number);
+    const curM = month - 1;
+    const { included, undatedCount, undatedAmount } = recordedPayments(payments, now);
 
-    const revThis = paymentMonthRevenue(payments, curY, curM);
-    const revPrev = paymentMonthRevenue(payments, prev.getFullYear(), prev.getMonth());
+    const revThis = paymentMonthRevenue(included, curY, curM);
+    const revPrev = paymentMonthRevenue(included, curM === 0 ? curY - 1 : curY, (curM + 11) % 12);
 
-    const series = monthlySeries(funnelContacts, 6, payments);
+    const series = monthlySeries(funnelContacts, 6, included);
     const last = series[series.length - 1];
     const prevPoint = series[series.length - 2];
 
@@ -142,7 +143,8 @@ export default function Dashboard() {
       .sort((a, b) => new Date(a.updated_at as string).getTime() - new Date(b.updated_at as string).getTime());
 
     return {
-      revenue: paymentRevenue(payments),
+      revenue: paymentRevenue(included),
+      undatedCount, undatedAmount,
       revenueChange: formatChange(revThis, revPrev),
       pipeline: pipelineValue(funnelContacts),
       openCount: openDealsCount(funnelContacts),
@@ -155,7 +157,7 @@ export default function Dashboard() {
       sparkRate: series.map((p) => p.rate ?? 0),
       sparkNew: series.map((p) => p.newCount),
       funnel: pipelineByStage(funnelContacts),
-      products: paymentProducts(payments).slice(0, 6),
+      products: paymentProducts(included).slice(0, 6),
       winLoss: winLossCounts(funnelContacts),
       overdue: tasks.filter(isTaskOverdue),
       closing: closingSoon(funnelContacts, 30),
@@ -212,6 +214,13 @@ export default function Dashboard() {
           </div>
         ))}
       </Card>
+
+      {m.undatedCount > 0 && (
+        <p className="text-sm text-muted">
+          A receita acumulada inclui <strong className="text-fg">{formatCurrency(m.undatedAmount)}</strong> sem data de pagamento
+          {' '}({m.undatedCount === 1 ? '1 registro' : `${m.undatedCount} registros`}). Esse valor fica fora dos totais mensais.
+        </p>
+      )}
 
       {/* Revenue + Attention */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

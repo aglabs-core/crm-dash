@@ -65,6 +65,9 @@ async function setup() {
   await db.exec(await readFile('supabase/migrations/20261102203544_campaign_followup_review_20261102183500.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261202190000_account_activation_stage.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261202190000_account_activation_stage.sql', 'utf8'));
+  const deliveryEvidence = await readFile('supabase/migrations/20261214163403_email_summary_delivery_evidence.sql', 'utf8');
+  await db.exec(deliveryEvidence);
+  await db.exec(deliveryEvidence);
   const service = async <T = Record<string, unknown>>(sql: string, args: unknown[] = []) => {
     await db.exec('SET ROLE service_role');
     try { return await db.query<T>(sql, args); } finally { await db.exec('RESET ROLE'); }
@@ -453,4 +456,31 @@ test('ledger records prospecting, mirrors Brevo events, binds identity and gives
   } finally {
     await db.close();
   }
+});
+
+test('o resumo por origem separa recibo, devolução e agendamento, com o acesso original', async () => {
+  const { db, asUser } = await setup();
+  try {
+    await db.exec(`INSERT INTO public.email_messages(user_id, contact_id, direction, provider, category, source_key, product,
+        address, subject, status, sent_at, delivered_at, bounced_at, opened_at)
+      SELECT '${tenant}', '${prospect}', direction, 'mailbox', 'prospeccao', 'teste.recibos', 'barberias',
+        'dono@barbearia.example.invalid', 'Teste', status, now()+delay, delivered, bounced, opened
+      FROM (VALUES
+        ('outbound','opened',   interval '-1 day', null, now(), now()),
+        ('outbound','delivered',interval '-1 day', now(), null, null),
+        ('outbound','clicked',  interval '-1 day', now(), now()-interval '1 hour', null),
+        ('outbound','opened',   interval '-1 day', now(), now(), now()),
+        ('outbound','replied',  interval '-1 day', null, null, null),
+        ('outbound','soft_bounced', interval '-1 day', null, null, null),
+        ('outbound','failed',interval '-1 day', now(), null, null),
+        ('outbound','deferred',interval '-1 day', null, null, null),
+        ('outbound','scheduled', interval '-1 day', null, null, null),
+        ('outbound','accepted', interval '1 day', null, null, null),
+        ('inbound','received', interval '-1 day', null, null, null)
+      ) AS t(direction,status,delay,delivered,bounced,opened);`);
+    const query = "SELECT sent::int, delivered::int, failed::int, opened::int, replied::int FROM public.email_source_summary WHERE source_key='teste.recibos'";
+    assert.deepEqual((await asUser(tenant,query)).rows, [{sent:8, delivered:3, failed:4, opened:2, replied:1}]);
+    assert.equal((await asUser(other,query)).rows.length, 0);
+    assert.equal((await db.query<{ok:boolean}>("SELECT NOT has_table_privilege('anon', 'public.email_source_summary', 'SELECT') AS ok")).rows[0].ok,true);
+  } finally { await db.close(); }
 });

@@ -98,3 +98,13 @@ O backend de cada produto envia `POST /api/integrations/feedback` com `Authoriza
 Aparece como `ativacao_no_produto` na busca, na ficha e em `crm_contas_produto`, e por grupo em `crm_resumo` (`ativacao_no_produto`, `testes_encerrados_por_ativacao`) e em `crm_prioridades`. `sem_registro` é ausência de marco (eventos anteriores ao contrato ou falha de envio), não prova de que a conta não foi usada. Primeira reserva pode ser teste do próprio dono.
 
 Enquanto a migration não estiver aplicada, as leituras do MCP e da tela de ações seguem sem a coluna e mostram a etapa como `sem_registro`, em vez de falhar.
+
+### Conferência dos totais
+
+O resumo inclui `pagamentos_sem_data` e `receita_sem_data`. São recebimentos positivos em reais, descontados os estornos, sem data informada. Fazem parte do acumulado. Não adicionar ao total nem atribuir a um mês por aproximação.
+
+No funil, `entregues_com_data` conta recibos datados válidos. `entregues` também inclui status legado compatível se não houver sinal de falha. Devolução sem recibo posterior prevalece sobre abertura e clique. Falha terminal no status continua como falha. `falhas_temporarias` detalha um subconjunto das falhas e fica fora das entregas em espera. `sinais_sem_entrega` mede mensagens com abertura, clique ou resposta fora do grupo entregue. Os números brutos de interação continuam visíveis. As taxas de abertura, clique e resposta só incluem as mensagens do grupo entregue no numerador. Nenhum desses agregados autoriza envio ou decide elegibilidade.
+
+O produto Barberias pode apresentar `bookingCohort`. Repassar apenas a contagem de contas dos 30 dias móveis, as que já tiveram sete dias de observação, as que ainda aguardam esse prazo e a fração com primeira reserva nos sete primeiros dias entre as observadas. Sem denominador a taxa é nula. Sem o bloco, a coorte está indisponível. A janela acumulada do app continua separada. Reservas manuais ou canceladas podem estar no registro.
+
+O painel de campanhas lê a visão `email_source_summary` para todo o histórico, enquanto a consulta de e-mails usa a janela solicitada. A migração `email_summary_delivery_evidence` mantém as colunas e o isolamento por usuário. Nas duas leituras, agendados e datas futuras ficam fora dos envios e das taxas de entrega. A tela inicial e o resumo por integração usam a mesma regra para o acumulado, datas ausentes e limites do mês em Brasília.

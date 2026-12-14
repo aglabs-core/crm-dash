@@ -7,7 +7,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ d
   const builder = { select: (columns: string) => { if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number) => { offset = from; return builder; }, eq: () => builder, not: () => builder,
     abortSignal: () => builder,
     then: (resolve: (value: unknown) => unknown) => Promise.resolve({ error: source.fail ? { message: 'synthetic' } : null, data: table === 'contacts' && offset === 0 ? [
-      { id: 'c', name: 'Contato sintético', produto: 'barberias', status: 'Lead', account_status: source.lifecycle ? 'trial_encerrado' : null },
+      { id: 'c', name: 'Contato sintético', produto: 'barberias', status: 'Lead', account_status: source.lifecycle ? 'trial_encerrado' : null, account_activation: source.lifecycle ? 'configurada' : null },
       { id: 'm', name: 'Outro sintético', produto: 'mecard', status: 'Proposta' },
     ] : table === 'email_messages' && offset === 0 && source.lifecycle ? [{ id: 'e', contact_id: 'c', product: 'barberias', direction: 'outbound', category: 'automacao', status: 'delivered', source_key: source.columns.includes('source_key') ? 'barberias.trial.recuperacao' : undefined, sent_at: '2020-01-01T00:00:00Z' }] : [] }).then(resolve) };
   return builder;
@@ -35,4 +35,21 @@ it('a failed refresh hides prior counts instead of showing a false zero', async 
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
   expect(screen.queryByText('Contato sintético')).toBeNull();
   expect(screen.queryByRole('button', { name: /Sem tarefa manual/ })).toBeNull();
+});
+
+it('filtra o teste pela etapa registrada sem contar a ação manual duas vezes', async () => {
+  source.lifecycle = true;
+  render(<ActionsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: /Testes encerrados/ }));
+  const stage = screen.getByRole('combobox', { name: 'Etapa de uso' });
+  expect(screen.getByRole('option', { name: 'Agenda pronta, sem reserva (1)' })).toBeTruthy();
+  fireEvent.change(stage, { target: { value: 'configurada' } });
+  expect(screen.getAllByRole('link', { name: /Contato sintético/ })).toHaveLength(1);
+  expect(screen.getByRole('status').textContent).toMatch(/link da agenda/);
+  fireEvent.change(stage, { target: { value: 'cadastrada' } });
+  expect(screen.queryByRole('link')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Sem tarefa manual/ }));
+  expect(screen.queryByRole('combobox', { name: 'Etapa de uso' })).toBeNull();
+  expect(screen.getByText('Outro sintético')).toBeTruthy();
+  expect(source.columns.split(',')).toContain('bounced_at');
 });

@@ -1,8 +1,9 @@
+import { hasDatedDelivery, hasDelivery as delivered, failedDelivery } from './email-delivery';
 import { productMetrics } from './product-metrics';
 import { timingSafeEqual } from 'node:crypto';
 import { readLimitedJson } from './brevo-receiver';
 import { campaignProductKey } from './campaign-preparation';
-import { paymentRevenue, netRevenue } from './payment-analytics';
+import { paymentRevenue, netRevenue, recordedPayments, type RevenueRow } from './payment-analytics';
 import type { Contact, PaymentTransaction, TaskAssignee, Task } from './types';
 import { buildActions } from './action-center';
 
@@ -63,25 +64,26 @@ export type McpContact = {
   has_email: boolean; has_whatsapp: boolean; created_at: string; updated_at: string | null;
 };
 export type McpActivity = { type: string; channel: string | null; content: string | null; created_at: string };
+export type McpPaymentRow = RevenueRow & Pick<PaymentTransaction, 'contact_id' | 'product' | 'paid_at'>;
 export type McpFunnelContact = { status: string; prospecting_pool: boolean | null; created_at: string; produto?: string | null; account_status?: string | null; account_activation?: string | null };
 /** Linha do registro único de e-mails sem endereço, assunto ou corpo: só o necessário para contar o funil. */
 export type McpEmailRow = {
   direction: 'outbound' | 'inbound'; category: string; source_key: string; product: string | null; status: string; campaign_id: string | null;
-  sent_at: string; delivered_at: string | null; opened_at: string | null; clicked_at: string | null; replied_at: string | null;
+  sent_at: string; bounced_at?: string | null; delivered_at: string | null; opened_at: string | null; clicked_at: string | null; replied_at: string | null;
 };
 
 /** Tudo que o servidor precisa do banco. Implementação real em `mcp-store.ts`; os testes usam uma falsa. */
 export type CrmStore = {
   actionContacts(): Promise<Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'account_activation' | 'updated_at'>[]>;
   funnelContacts(): Promise<McpFunnelContact[]>;
-  paymentsSince(iso?: string): Promise<PaymentTransaction[]>;
+  paymentsSince(iso?: string): Promise<McpPaymentRow[]>;
   pendingTasks(): Promise<McpTask[]>;
   searchContacts(term: string, limit: number): Promise<McpContact[]>;
   /** Contatos com conta em algum produto (account_status preenchido), sem e-mail nem telefone. */
   accountContacts(): Promise<McpContact[]>;
   contact(id: string): Promise<McpContact | null>;
   contactActivities(id: string, limit: number): Promise<McpActivity[]>;
-  contactPayments(id: string): Promise<PaymentTransaction[]>;
+  contactPayments(id: string): Promise<RevenueRow[]>;
   task(id: string): Promise<McpTask | null>;
   insertTask(row: { title: string; description: string | null; due_date: string | null; priority: string; assigned_to: TaskAssignee; contact_id: string | null }): Promise<McpTask>;
   completeTask(id: string): Promise<void>;
@@ -210,20 +212,26 @@ function activations(contacts: { account_activation?: string | null }[]) {
 const ACTIVATION_COVERAGE = 'Etapa de uso informada pelo produto: cadastrada (não configurou a agenda), configurada (agenda pronta, sem reserva) e primeira_reserva. Só avança. sem_registro é ausência de marco, não prova de que a conta não foi usada. Primeira reserva pode ser teste do próprio dono.';
 const EMAIL_CATEGORIES = ['prospeccao', 'campanha', 'automacao', 'transacional', 'atendimento'] as const;
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
-const delivered = (row: McpEmailRow) => !!row.delivered_at || ['delivered', 'opened', 'clicked', 'replied'].includes(row.status);
 const replied = (row: McpEmailRow) => !!row.replied_at || row.status === 'replied';
 function emailFunnel(rows: McpEmailRow[]) {
   const enviados = rows.length;
-  const entregues = rows.filter(delivered).length;
+  const deliveredRows = rows.filter(delivered);
+  const entregues = deliveredRows.length;
+  const signalsWithoutDelivery = rows.filter(r => !delivered(r) && (r.opened_at || r.clicked_at || replied(r))).length;
   const abertos = rows.filter((r) => r.opened_at).length;
   const cliques = rows.filter((r) => r.clicked_at).length;
   const respostas = rows.filter(replied).length;
   return {
     enviados, entregues, abertos, cliques, respostas,
-    falhas: rows.filter((r) => ['bounced', 'soft_bounced', 'failed'].includes(r.status)).length,
+    entregues_com_data: deliveredRows.filter(hasDatedDelivery).length,
+    sinais_sem_entrega: signalsWithoutDelivery,
+    falhas: rows.filter(failedDelivery).length,
     descadastros: rows.filter((r) => ['complained', 'unsubscribed'].includes(r.status)).length,
     // Percentuais sobre entregues; null quando não há base (ausência de dados não é zero).
-    taxa_entrega: pct(entregues, enviados), taxa_abertura: pct(abertos, entregues), taxa_clique: pct(cliques, entregues), taxa_resposta: pct(respostas, entregues),
+    taxa_entrega: pct(entregues, enviados),
+    taxa_abertura: pct(deliveredRows.filter(r => r.opened_at).length, entregues),
+    taxa_clique: pct(deliveredRows.filter(r => r.clicked_at).length, entregues),
+    taxa_resposta: pct(deliveredRows.filter(replied).length, entregues),
   };
 }
 
@@ -284,7 +292,9 @@ export const TOOLS: Tool[] = [
         const groups = new Map<string, McpFunnelContact[]>();
         for (const c of allContacts) {
           const key = productKey(c.produto) ?? 'sem_produto';
-          groups.set(key, [...(groups.get(key) ?? []), c]);
+          const group = groups.get(key);
+          if (group) group.push(c);
+          else groups.set(key, [c]);
         }
         return Object.fromEntries([...groups].sort((a, b) => b[1].length - a[1].length).map(([key, list]) => {
           const open = list.filter((c) => !c.prospecting_pool);
@@ -297,6 +307,7 @@ export const TOOLS: Tool[] = [
           }];
         }));
       };
+      const { included, undatedCount, undatedAmount } = recordedPayments(payments, now);
       const monthPayments = payments.filter(p => p.paid_at && Date.parse(p.paid_at) >= thisMonth && Date.parse(p.paid_at) <= now.getTime());
       const positive = monthPayments.filter(p => netRevenue(p) > 0);
       return {
@@ -315,7 +326,9 @@ export const TOOLS: Tool[] = [
         ativacao_no_produto: activations(contacts.filter((c) => c.account_status)),
         testes_encerrados_por_ativacao: activations(contacts.filter((c) => c.account_status === 'trial_encerrado')),
         novos_7d: since(7), novos_30d: since(30),
-        receita_total: paymentRevenue(payments.filter(p => !p.paid_at || Date.parse(p.paid_at) <= now.getTime())),
+        pagamentos_sem_data: undatedCount,
+        receita_sem_data: undatedAmount,
+        receita_total: paymentRevenue(included),
         receita_mes: paymentRevenue(monthPayments),
         receita_mes_anterior: paymentRevenue(payments.filter((p) => p.paid_at && Date.parse(p.paid_at) >= Date.parse(spIso(previousMonthStart(today))) && Date.parse(p.paid_at) < thisMonth)),
         tarefas: {
@@ -376,14 +389,19 @@ export const TOOLS: Tool[] = [
       // O ledger também guarda agendamentos: existência do registro não prova envio.
       const outbound = rows.filter((r) => r.direction === 'outbound' && r.status !== 'scheduled');
       const sources = new Map<string, McpEmailRow[]>();
-      for (const r of outbound) sources.set(r.source_key, [...(sources.get(r.source_key) ?? []), r]);
+      for (const r of outbound) {
+        const source = sources.get(r.source_key);
+        if (source) source.push(r);
+        else sources.set(r.source_key, [r]);
+      }
       return {
         consultado_em: now.toISOString(),
         produto: product, categoria: category, desde: since, dias: days,
-        aguardando_entrega: outbound.filter(r => !delivered(r) && ['accepted', 'deferred', 'soft_bounced'].includes(r.status)).length,
+        aguardando_entrega: outbound.filter(r => !delivered(r) && !failedDelivery(r) && ['accepted', 'deferred'].includes(r.status)).length,
+        falhas_temporarias: outbound.filter(r => r.status === 'soft_bounced').length,
         entregues_sem_resposta: outbound.filter(r => delivered(r) && !replied(r)).length,
         agendados_na_janela: rows.filter(r => r.direction === 'outbound' && r.status === 'scheduled').length,
-        ultima_mensagem_em: rows.length ? new Date(Math.max(...rows.map(r => Date.parse(r.sent_at)))).toISOString() : null,
+        ultima_mensagem_em: rows.length ? new Date(rows.reduce((latest, r) => Math.max(latest, Date.parse(r.sent_at)), -Infinity)).toISOString() : null,
         total: emailFunnel(outbound),
         campanhas: new Set(outbound.map((r) => r.campaign_id).filter(Boolean)).size,
         respostas_recebidas: rows.filter((r) => r.direction === 'inbound').length,
@@ -393,7 +411,7 @@ export const TOOLS: Tool[] = [
         })),
         por_origem: [...sources].sort((a, b) => b[1].length - a[1].length).slice(0, 15)
           .map(([source, list]) => ({ origem: source, categoria: list[0].category, produto: productKey(list[0].product), ...emailFunnel(list) })),
-        observacao: 'Agendados e datas futuras não contam como enviados. Abertura depende de pixel e pode incluir abertura automática do provedor de e-mail; trate como sinal, não como leitura confirmada.',
+        observacao: 'Agendados e datas futuras não contam como enviados. Aberturas e cliques são sinais. Falha sem recibo posterior prevalece sobre o sinal. As taxas de interação usam só o grupo entregue. Entregues com data exclui inferências de status legado.',
       };
     },
   },

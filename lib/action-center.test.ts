@@ -38,3 +38,16 @@ test('trial review names the activation stage only when the product reported it'
   const [unknown] = buildActions([contact('u', { status: 'Contato', account_status: 'trial_encerrado' })], [], [], now).filter((a) => a.kind === 'trial');
   assert.equal(unknown.detail, 'Encerramento confirmado pelo aplicativo · revisar conta e histórico');
 });
+
+test('abertura isolada após uma falha não dá recibo ao aviso de teste', () => {
+  const row = { ...email({ direction:'outbound', category:'automacao', status:'opened', source_key:'barberias.trial.d1' }), bounced_at:'2026-10-24T10:02:00Z' };
+  const actions = buildActions([contact('c')], [], [row], now);
+  assert.equal(actions[0].detail.includes('entregue'), false);
+});
+
+test('não esconde resposta anterior quando a tentativa posterior foi devolvida', () => {
+  const failure = email({ direction: 'outbound', status: 'opened', sent_at:'2026-10-24T10:04:00Z', bounced_at:'2026-10-24T10:05:00Z' });
+  const rows = buildActions([contact('c', { account_status: 'trial_encerrado' })], [], [email({}), failure], now);
+  assert.equal(rows.filter(item => item.kind === 'reply').length, 1);
+  assert.equal(rows.filter(item => item.trialStage === 'sem_registro').length, 1);
+});
