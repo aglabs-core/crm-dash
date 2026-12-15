@@ -3,6 +3,7 @@ import { productMetrics } from './product-metrics';
 import { timingSafeEqual } from 'node:crypto';
 import { readLimitedJson } from './brevo-receiver';
 import { campaignProductKey } from './campaign-preparation';
+import { isFilterKey } from './product-filter';
 import { paymentRevenue, netRevenue, recordedPayments, type RevenueRow } from './payment-analytics';
 import type { Contact, PaymentTransaction, TaskAssignee, Task } from './types';
 import { buildActions } from './action-center';
@@ -190,7 +191,6 @@ const contactView = (c: McpContact) => ({
 
 // Produto: mesma chave das campanhas (minúsculas; o código histórico barberpro é Barberias).
 const productKey = (value?: string | null) => campaignProductKey(value) || null;
-const isFilterKey = (key: string) => /^[a-z0-9][a-z0-9_-]{1,59}$/.test(key);
 // O nome exibido na ficha não determina o produto comprado. Medir sem reatribuir.
 function productCoverage<T>(rows: readonly T[], label: (row: T) => string | null | undefined) {
   const totals = { total: rows.length, ausente: 0, texto_livre: 0, formato_aceito: 0 };
