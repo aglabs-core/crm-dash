@@ -82,3 +82,17 @@ test('coorte do Barberias preserva só contagens, janela e fração coerentes', 
   for (const bad of [{ accounts:3 }, { from:generatedAt }, { to:'2026-11-29T12:00:00Z' }, { maturedAccounts:-1 }, { observingAccounts:2 }, { firstAppointmentWithin7d:2 }, { observationDays:14 }, { rate:0.5 }, { rate:null }, { rate:'1' }, { version:2 }, { basis:'other' }]) assert.throws(() => validate(bad));
   assert.equal(validateSnapshot(snapshot(), 'barberias').bookingCohort, undefined);
 });
+
+test('separa o status da assinatura, o vínculo e a fatura sem revelar o cadastro', () => {
+  const data = snapshot();
+  data.metrics.payingAccounts = 2;
+  const e = { version: 1, basis: 'current_active_status_and_local_history', statusActive: 2,
+    withReferences: 1, withInvoiceHistory: 1, withBoth: 0 };
+  const check = (info: object) => validateSnapshot({ ...data, subscriptionEvidence: info }, 'barberias');
+  assert.deepEqual(check({ ...e, email: 'remover', invoice: 'remover' }).subscriptionEvidence, e);
+  for (const bad of [{ withReferences: 2 }, { statusActive: 1 }, { withBoth: 2 },
+    { withBoth: -1 }, { withInvoiceHistory: 0.5 }, { basis: 'qualquer' }]) {
+    assert.throws(() => check({ ...e, ...bad }));
+  }
+  assert.equal(validateSnapshot(data, 'barberias').subscriptionEvidence, undefined);
+});

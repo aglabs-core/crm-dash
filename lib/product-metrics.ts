@@ -1,3 +1,4 @@
+import { projectSubscriptionEvidence, type SubscriptionEvidence } from './subscription-evidence';
 import { projectBookingCohort, type BookingCohort } from './booking-cohort';
 import { projectProductFunnel, type ProductFunnel } from "./product-funnel";
 import { projectDailyMetrics, type DailyMetrics } from './daily-metrics';
@@ -18,7 +19,7 @@ const origins: Record<string, { hosts: string[]; path: string }> = {
   vibekit: { hosts: ['templates.aglabs.ia.br'], path: '/api/integrations/crm/metrics' },
 };
 export type ActivationFunnel = { professional: number; catalog: number; readyForBooking: number; firstAppointment: number };
-export type ProductSnapshot = { version: 1; product: string; generatedAt: string; window: { from: string; to: string }; metrics: Record<Metric, number | null>; activationFunnel?: ActivationFunnel; bookingCohort?: BookingCohort; commerceFunnel?: CommerceFunnel; marketplace?: Marketplace; credits?: Credits; audience?: Audience; freemium?: FreemiumMetrics; daily?: DailyMetrics; productFunnel?: ProductFunnel | null };
+export type ProductSnapshot = { version: 1; product: string; generatedAt: string; window: { from: string; to: string }; metrics: Record<Metric, number | null>; activationFunnel?: ActivationFunnel; bookingCohort?: BookingCohort; subscriptionEvidence?: SubscriptionEvidence; commerceFunnel?: CommerceFunnel; marketplace?: Marketplace; credits?: Credits; audience?: Audience; freemium?: FreemiumMetrics; daily?: DailyMetrics; productFunnel?: ProductFunnel | null };
 export type ProductMetricsResult = { status: 'ok' | 'stale' | 'not_configured' | 'unavailable'; checkedAt: string; data: ProductSnapshot | null; message: string; via: 'crm' };
 
 export function validateSnapshot(raw: unknown, product: string, now = Date.now()): ProductSnapshot {
@@ -31,6 +32,8 @@ export function validateSnapshot(raw: unknown, product: string, now = Date.now()
     if (count !== null && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) throw new Error('Contagem inválida');
     metrics[key] = count;
   }
+  const subscriptionEvidence = value.subscriptionEvidence === undefined ? undefined
+    : projectSubscriptionEvidence(value.subscriptionEvidence, product, metrics.accounts, metrics.payingAccounts);
   const bookingCohort = value.bookingCohort === undefined ? undefined
     : projectBookingCohort(value.bookingCohort, product, value.generatedAt, metrics.accounts);
   let activationFunnel: ActivationFunnel | undefined;
@@ -74,7 +77,7 @@ export function validateSnapshot(raw: unknown, product: string, now = Date.now()
   const audience = value.audience === undefined ? undefined : projectAudience(value.audience, metrics.users, value.generatedAt, product);
   if (audience && product === 'vibekit') throw new Error('Compra única não mede usuários');
   const productFunnel = value.productFunnel == null ? value.productFunnel : projectProductFunnel(value.productFunnel, product, value.generatedAt);
-  return { ...(bookingCohort ? { bookingCohort } : {}), ...(productFunnel !== undefined ? { productFunnel } : {}), version: 1, product, generatedAt: value.generatedAt, window: { from: value.window.from, to: value.window.to }, metrics, ...(activationFunnel ? { activationFunnel } : {}), ...(commerceFunnel ? { commerceFunnel } : {}), ...(marketplace ? { marketplace } : {}), ...(credits ? { credits } : {}), ...(audience ? { audience } : {}), ...(freemium ? { freemium } : {}), ...(daily ? { daily } : {}) };
+  return { ...(subscriptionEvidence ? { subscriptionEvidence } : {}), ...(bookingCohort ? { bookingCohort } : {}), ...(productFunnel !== undefined ? { productFunnel } : {}), version: 1, product, generatedAt: value.generatedAt, window: { from: value.window.from, to: value.window.to }, metrics, ...(activationFunnel ? { activationFunnel } : {}), ...(commerceFunnel ? { commerceFunnel } : {}), ...(marketplace ? { marketplace } : {}), ...(credits ? { credits } : {}), ...(audience ? { audience } : {}), ...(freemium ? { freemium } : {}), ...(daily ? { daily } : {}) };
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
