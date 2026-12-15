@@ -190,11 +190,23 @@ const contactView = (c: McpContact) => ({
 
 // Produto: mesma chave das campanhas (minúsculas; o código histórico barberpro é Barberias).
 const productKey = (value?: string | null) => campaignProductKey(value) || null;
+const isFilterKey = (key: string) => /^[a-z0-9][a-z0-9_-]{1,59}$/.test(key);
+// O nome exibido na ficha não determina o produto comprado. Medir sem reatribuir.
+function productCoverage<T>(rows: readonly T[], label: (row: T) => string | null | undefined) {
+  const totals = { total: rows.length, ausente: 0, texto_livre: 0, formato_aceito: 0 };
+  for (const row of rows) {
+    const key = productKey(label(row));
+    if (!key) totals.ausente++;
+    else if (isFilterKey(key)) totals.formato_aceito++;
+    else totals.texto_livre++;
+  }
+  return totals;
+}
 function productArg(args: Args): string | null {
   const value = str(args, 'produto', 2, 60);
   if (value === null) return null;
   const key = productKey(value)!;
-  if (!/^[a-z0-9][a-z0-9_-]{1,59}$/.test(key)) throw new InvalidArgs('produto deve ser o identificador do produto, ex.: barberias');
+  if (!isFilterKey(key)) throw new InvalidArgs('produto deve ser o identificador do produto, ex.: barberias');
   return key;
 }
 const ACCOUNT_STATES = ['trial', 'trial_encerrado', 'ativo', 'cancelado'] as const;
@@ -272,7 +284,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'crm_resumo', scope: 'leitura', readOnly: true, title: 'Resumo do CRM',
-    description: 'Distribuição atual por etapa (sem a base fria), contas no produto, novos contatos, recebimentos após estornos do mês e anterior, antes de taxas e tributos, e tarefas pendentes por responsável. Etapas atuais não medem conversão histórica. Com produto, tudo filtrado por ele; sem produto, inclui a divisão por produto.',
+    description: 'Distribuição atual por etapa (sem a base fria), contas no produto, novos contatos, recebimentos após estornos do mês e anterior, antes de taxas e tributos, e tarefas pendentes por responsável. Etapas atuais não medem conversão histórica. Com produto, tudo filtrado por ele; sem produto, inclui a divisão por produto e a cobertura dos identificadores nas entradas e nos pagamentos.',
     inputSchema: { type: 'object', properties: { produto: productProp }, additionalProperties: false },
     async run(args, { store, now }) {
       const today = localToday(now);
@@ -284,7 +296,14 @@ export const TOOLS: Tool[] = [
       const tasks = product ? allTasks.filter((t) => t.contact_id && inProduct(t.contact_product)) : allTasks;
       const active = contacts.filter((c) => !c.prospecting_pool);
       const count = (status: string) => active.filter((c) => c.status === status).length;
-      const since = (days: number) => active.filter((c) => Date.parse(c.created_at) >= now.getTime() - days * 86_400_000).length;
+      const within = (days: number) => {
+        const cutoff = now.getTime() - days * 86_400_000;
+        return (c: McpFunnelContact) => {
+          const created = Date.parse(c.created_at);
+          return created >= cutoff && created <= now.getTime();
+        };
+      };
+      const recent = active.filter(within(30));
       const thisMonth = Date.parse(spIso(monthStart(today)));
       const owners = Object.fromEntries([...ASSIGNEES, 'sem_responsavel'].map((a) => [a, 0])) as Record<string, number>;
       for (const t of tasks) owners[t.assigned_to ?? 'sem_responsavel'] += 1;
@@ -296,13 +315,16 @@ export const TOOLS: Tool[] = [
           if (group) group.push(c);
           else groups.set(key, [c]);
         }
+        // O consumidor antigo distingue grupos fora do formato pelo mesmo predicado.
+        // Preservar a quantidade de grupos e suas somas, sem transmitir o texto da ficha.
+        let hidden = 0;
         return Object.fromEntries([...groups].sort((a, b) => b[1].length - a[1].length).map(([key, list]) => {
           const open = list.filter((c) => !c.prospecting_pool);
-          return [key, {
+          return [isFilterKey(key) ? key : `_texto_livre_${++hidden}`, {
             oportunidades_abertas: open.filter((c) => (FUNNEL as readonly string[]).includes(c.status)).length,
             clientes: open.filter((c) => c.status === 'Cliente').length,
             base_prospeccao: list.length - open.length,
-            novos_30d: open.filter((c) => Date.parse(c.created_at) >= now.getTime() - 30 * 86_400_000).length,
+            novos_30d: open.filter(within(30)).length,
             contas: accounts(list),
           }];
         }));
@@ -325,7 +347,7 @@ export const TOOLS: Tool[] = [
         contas_no_produto: accounts(contacts),
         ativacao_no_produto: activations(contacts.filter((c) => c.account_status)),
         testes_encerrados_por_ativacao: activations(contacts.filter((c) => c.account_status === 'trial_encerrado')),
-        novos_7d: since(7), novos_30d: since(30),
+        novos_7d: active.filter(within(7)).length, novos_30d: recent.length,
         pagamentos_sem_data: undatedCount,
         receita_sem_data: undatedAmount,
         receita_total: paymentRevenue(included),
@@ -335,7 +357,16 @@ export const TOOLS: Tool[] = [
           pendentes: tasks.length, vencidas: tasks.filter((t) => t.due_date && t.due_date < today).length,
           para_hoje: tasks.filter((t) => t.due_date === today).length, por_responsavel: owners,
         },
-        ...(product ? {} : { por_produto: byProduct() }),
+        ...(product ? {} : {
+          por_produto: byProduct(),
+          qualidade_produto: {
+            entradas_30d: productCoverage(recent, c => c.produto),
+            a_qualificar_30d: recent.filter(c => c.status === 'Contato').length,
+            pagamentos_pagos_brl: productCoverage(
+              included.filter(p => p.status === 'paid' && p.currency === 'BRL'), p => p.product,
+            ),
+          },
+        }),
       };
     },
   },

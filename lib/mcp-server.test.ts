@@ -458,3 +458,55 @@ test('receita sem data reconcilia com o total sem entrar nos meses ou vazar regi
   assert.equal(x.receita_mes, 19.05);
   assert.equal(x.receita_mes_anterior, 0);
 });
+
+
+test('resumo geral mede formato das entradas sem classificar contatos ou devolver rótulos livres', async () => {
+  const { store } = fakeStore();
+  const form = { status: 'Contato', prospecting_pool: false, created_at: NOW.toISOString() };
+  store.funnelContacts = async () => [
+    { ...form, produto: '  ' },
+    { ...form, produto: ' BarberPro ', status: 'Proposta' },
+    { ...form, produto: 'Rótulo privado' },
+    { ...form, produto: ' rótulo PRIVADO ', created_at: '2026-09-23T15:00:00Z' },
+    { ...form, produto: 'Frase interna' },
+    { ...form, produto: 'Frase interna', prospecting_pool: true },
+    { ...form, produto: 'mecard', created_at: '2026-09-23T14:59:59Z' },
+    { ...form, produto: 'mecard', created_at: '2026-10-23T15:00:01Z' },
+    { ...form, produto: 'mecard', created_at: 'inválido' },
+  ];
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.doesNotMatch(JSON.stringify(response), /rótulo privado|frase interna/i);
+  assert.deepEqual(data.qualidade_produto.entradas_30d, { total: 5, ausente: 1, texto_livre: 3, formato_aceito: 1 });
+  assert.equal(data.qualidade_produto.a_qualificar_30d, 4);
+  assert.equal(data.novos_7d, 4);
+  assert.equal(data.novos_30d, 5);
+  assert.equal(data.por_produto.mecard.novos_30d, 0);
+  assert.equal(data.por_produto.sem_produto.novos_30d, 1);
+  assert.equal(data.por_produto.barberias.novos_30d, 1);
+  const hidden = Object.keys(data.por_produto).filter(key => key.startsWith('_texto_livre_'));
+  assert.equal(hidden.length, 2);
+  assert.equal(hidden.reduce((n, key) => n + data.por_produto[key].novos_30d, 0), 3);
+  assert.equal(hidden.reduce((n, key) => n + data.por_produto[key].base_prospeccao, 0), 1);
+  const scoped = await call('crm_resumo', { produto: 'barberias' }, READER, store);
+  assert.equal(scoped.result!.structuredContent!.qualidade_produto, undefined);
+  assert.equal(scoped.result!.structuredContent!.novos_30d, 1);
+});
+
+test('cobertura de pagamento segue o próprio lançamento BRL pago e o corte, sem presumir correspondência', async () => {
+  const { store } = fakeStore();
+  const base = { contact_id: null, product: 'mecard', currency: 'BRL', net_amount: 50, status: 'paid' as const, paid_at: NOW.toISOString() };
+  store.funnelContacts = async () => [];
+  store.paymentsSince = async () => [
+    base, { ...base, paid_at: null, product: 'Nome da oferta' }, { ...base, product: null },
+    { ...base, paid_at: '2026-10-23T15:00:01Z' }, { ...base, currency: 'USD' },
+    { ...base, status: 'refunded' }, { ...base, status: 'partially_refunded' },
+  ];
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.deepEqual(data.qualidade_produto.pagamentos_pagos_brl, { total: 3, ausente: 1, texto_livre: 1, formato_aceito: 1 });
+  assert.deepEqual(data.qualidade_produto.entradas_30d, { total: 0, ausente: 0, texto_livre: 0, formato_aceito: 0 });
+  assert.equal(data.pagamentos_sem_data, 1);
+  assert.equal(data.receita_total, 200); // Inclui o saldo parcial sem tratá-lo como lançamento de estado paid.
+  assert.doesNotMatch(JSON.stringify(response), /Nome da oferta/);
+});

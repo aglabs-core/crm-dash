@@ -112,3 +112,13 @@ O painel de campanhas lê a visão `email_source_summary` para todo o histórico
 ### Conferência local da assinatura no Barberias
 
 `metrics.payingAccounts` é a contagem local por status da assinatura e pode incluir conta suspensa ou sem referência no provedor. Não comprova recebimento. A extensão opcional `subscriptionEvidence` (versão 1, base `current_active_status_and_local_history`) conta, entre esses mesmos registros, referências de cliente e assinatura preenchidas, histórico de fatura positiva até a consulta e a interseção dos dois grupos. Uma fatura pode ser de outra vigência. A ausência do bloco preserva o restante das métricas e indica que a conferência não está disponível. A projeção descarta campos adicionais e valida a consistência dos grupos. Nenhuma identificação ou valor é transmitido por este bloco.
+
+### Qualidade dos identificadores no resumo geral
+
+Sem filtro de produto, `crm_resumo` acrescenta `qualidade_produto`. Cada distribuição contém `total`, `ausente`, `texto_livre` e `formato_aceito`. As três parcelas são exclusivas. O formato é o mesmo usado no filtro MCP após normalização. Ele não comprova interesse, vínculo com o pedido ou conversão. O campo de interesse na interface continua livre.
+
+- `entradas_30d` inclui fichas fora da prospecção nos últimos 30 dias até a consulta, inclusive os limites. `a_qualificar_30d` é o subconjunto que ainda está em Contato.
+- `pagamentos_pagos_brl` usa o produto do lançamento em BRL com estado `paid` até o corte, inclusive sem data. É uma contagem de registros. Os cálculos de receita se mantêm separados e podem incluir saldo parcialmente estornado.
+- Em `por_produto`, uma etiqueta fora do formato vira um grupo opaco `_texto_livre_N`. A quantidade de grupos e as somas são preservadas, sem propagar esses textos. A numeração só vale na resposta atual e não é um identificador consultável. Ausência continua em `sem_produto`. Não deduza um produto do nome, do canal ou de outra compra da pessoa.
+
+O resumo filtrado não inclui a distribuição geral. Uma versão anterior pode omitir o bloco. Nesse caso, indicar falta de medição.
