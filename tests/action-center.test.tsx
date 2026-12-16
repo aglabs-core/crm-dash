@@ -1,18 +1,31 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ActionsPage from '@/app/(dashboard)/actions/page';
-const source = vi.hoisted(() => ({ fail: false, lifecycle: false, columns: '' }));
+const source = vi.hoisted(() => ({ fail: false, lifecycle: false, columns: '', moved: false, partial: false, drift: false, legacy: false, reads: 0 }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ data: { user: { id: 'synthetic' } }, error: null }) }, from: (table: string) => {
-  let offset = 0;
-  const builder = { select: (columns: string) => { if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number) => { offset = from; return builder; }, eq: () => builder, in: () => builder, limit: () => builder, not: () => builder,
+  let offset = 0, end = 499, fields = '';
+  const builder = { select: (columns: string) => { fields = columns; if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number, to: number) => { offset = from; end = to; return builder; }, eq: () => builder, in: () => builder, limit: () => builder, not: () => builder,
     abortSignal: () => builder,
-    then: (resolve: (value: unknown) => unknown) => Promise.resolve({ error: source.fail ? { message: 'synthetic' } : null, data: table === 'contacts' && offset === 0 ? [
+    then: (resolve: (value: unknown) => unknown) => {
+      if (table === 'contacts' && !offset) source.reads++;
+      const error = source.fail ? { message: 'synthetic' } : source.legacy && fields.includes('account_activation') ?
+        { code: '42703', message: 'unknown column account_activation' } : null;
+      const data = table === 'contacts' ? [
       { id: 'c', name: 'Contato sintético', produto: 'barberias', status: 'Lead', account_status: source.lifecycle ? 'trial_encerrado' : null, account_activation: source.lifecycle ? 'configurada' : null },
       { id: 'm', name: 'Outro sintético', produto: 'mecard', status: 'Proposta' },
-    ] : table === 'email_messages' && offset === 0 && source.lifecycle ? [{ id: 'e', contact_id: 'c', product: 'barberias', direction: 'outbound', category: 'automacao', status: 'delivered', source_key: source.columns.includes('source_key') ? 'barberias.trial.recuperacao' : undefined, sent_at: '2020-01-01T00:00:00Z' }] : [] }).then(resolve) };
+    ].slice(source.moved ? 1 : 0) :
+      table === 'tasks' && source.partial ? Array.from({length: 5000}, (_, n) => ({id: 't' + n, title: 'Pendente', status:'pending', due_date: null, contact_id: null})) :
+      table === 'email_messages' && source.lifecycle ? [{ id: 'e', contact_id: 'c', product: 'barberias', direction: 'outbound', category: 'automacao', status: 'delivered', source_key: source.columns.includes('source_key') ? 'barberias.trial.recuperacao' : undefined, sent_at: '2020-01-01T00:00:00Z' }] : [];
+      const page = data.slice(offset, end + 1);
+      if (source.drift && table === 'contacts' && offset > 0) page.splice(0);
+      return Promise.resolve({ error, data: page }).then(resolve);
+    } };
   return builder;
 } } }));
-afterEach(() => { cleanup(); source.fail = false; source.lifecycle = false; });
+afterEach(() => {
+  cleanup();
+  Object.assign(source, { fail:false, lifecycle:false, moved:false, partial:false, drift:false, legacy:false, reads:0, columns:'' });
+});
 it('includes delivered lifecycle evidence in the real action consumer', async () => {
   source.lifecycle = true;
   render(<ActionsPage />);
@@ -68,4 +81,49 @@ it('conta fichas distintas dentro do filtro sem esconder ações ou juntar pesso
   expect(screen.queryByText(/ações nesta ficha/)).toBeNull();
   fireEvent.change(screen.getByRole('combobox', { name: 'Etapa de uso' }), { target: { value: 'cadastrada' } });
   expect(screen.queryByText(/ficha distinta/)).toBeNull();
+});
+
+it('oculta os totais após duas leituras instáveis, sem cair na consulta de compatibilidade', async () => {
+  source.drift = true;
+  render(<ActionsPage />);
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(source.reads).toBe(2);
+  expect(screen.queryByText(/fichas distintas/)).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/lista mudou/);
+  expect(screen.queryByRole('link', { name: /sintético/i })).toBeNull();
+  source.drift = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+  expect(await screen.findByText('Outro sintético')).toBeTruthy();
+});
+it('mantém a compatibilidade apenas para coluna de ativação não disponível', async () => {
+  source.legacy = true;
+  render(<ActionsPage />);
+  expect(await screen.findByText('Outro sintético')).toBeTruthy();
+  expect(source.reads).toBe(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+it('solta o filtro se o produto sumir e libera todos os motivos se a consulta de tarefas ficar parcial', async () => {
+  source.lifecycle = true;
+  render(<ActionsPage />);
+  fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'mecard' } });
+  source.moved = true;
+  // The selected product is still present on this refresh.
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+  expect(await screen.findByText('Outro sintético')).toBeTruthy();
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('mecard');
+  source.moved = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+  await screen.findByText('Outro sintético');
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'barberias' } });
+  source.moved = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+  expect(await screen.findByText('Outro sintético')).toBeTruthy();
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('all');
+  fireEvent.click(screen.getByRole('button', { name: /Sem tarefa manual/ }));
+  source.moved = false;
+  source.partial = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+  expect(await screen.findByText('Recorte parcial · 1 ficha distinta')).toBeTruthy();
+  expect(screen.getByText('Contato sintético')).toBeTruthy();
+  expect((screen.getByRole('button', {name: /Sem tarefa manual/}) as HTMLButtonElement).disabled).toBe(true);
 });

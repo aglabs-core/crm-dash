@@ -1,4 +1,4 @@
-import { hasDelivery, failedDelivery, type Receipt } from './email-delivery';
+import { hasDelivery, failedDelivery, instant, type Receipt } from './email-delivery';
 import type { AccountActivation, Contact, Task } from './types';
 import { accountActivationMeta } from './email-ledger';
 
@@ -12,6 +12,45 @@ export type ActionKind = keyof typeof ACTION_LABELS;
 export type TrialStage = AccountActivation | 'sem_registro';
 export type ActionItem = { contactId: string | null; trialStage?: TrialStage; id: string; kind: ActionKind; product: string; title: string; detail: string; href: string; at: string | null };
 export type ActionEmail = Receipt & { id: string; contact_id: string | null; product: string | null; direction: string; category: string; sent_at: string | null; created_at: string; subject: string | null; source_key?: string };
+
+export class ActionListShift extends Error {
+  constructor() { super('action list changed during pagination'); }
+}
+const MAX_RECORDS = 5000;
+const WINDOW_SIZE = 500;
+
+// The first record of each subsequent window must match the previous end.
+// This catches page shifts, not all concurrent edits. The source is never
+// treated as complete after a second inconsistent read.
+export async function readActionPages<T extends { id: string }>(
+  fetchWindow: (from: number, to: number) => Promise<readonly T[]>,
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rows: T[] = [];
+    const ids = new Set<string>();
+    while (rows.length < MAX_RECORDS) {
+      const from = Math.max(0, rows.length - 1);
+      const to = Math.min(from + WINDOW_SIZE, MAX_RECORDS) - 1;
+      const page = await fetchWindow(from, to);
+      if (!Array.isArray(page) || page.length > to - from + 1) throw new Error('invalid action page');
+      const overlap = rows.length ? 1 : 0;
+      if (overlap && page[0]?.id !== rows[rows.length - 1].id) break;
+      if (page.length === overlap) return { rows, limited: false };
+      let shifted = false;
+      for (const row of page.slice(overlap)) {
+        if (typeof row?.id !== 'string' || !row.id || ids.has(row.id)) {
+          shifted = true;
+          break;
+        }
+        ids.add(row.id);
+        rows.push(row);
+      }
+      if (shifted) break;
+    }
+    if (rows.length === MAX_RECORDS) return { rows, limited: true };
+  }
+  throw new ActionListShift();
+}
 
 // Count records across the filtered list before paging. A task without a
 // record is still an action and must not be grouped with other unlinked tasks.
@@ -68,9 +107,11 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
     if (email.direction === 'outbound' && (failedDelivery(email) || !['sent', 'delivered', 'opened', 'clicked', 'replied'].includes(email.status))) continue;
     const key = `${email.contact_id}:${email.product || ''}`;
     const previous = latest.get(key);
-    const timestamp = Date.parse(email.sent_at || email.created_at);
-    if (!Number.isFinite(timestamp) || timestamp > now.getTime()) continue;
-    if (!previous || timestamp > Date.parse(previous.sent_at || previous.created_at)) latest.set(key, email);
+    const timestamp = instant(email.sent_at || email.created_at);
+    if (!Number.isFinite(timestamp) || timestamp > now.getTime() * 1000) continue;
+    const prior = previous && instant(previous.sent_at || previous.created_at);
+    // Tied instants cannot prove a reply came later. Keep the item for human review.
+    if (prior === undefined || timestamp > prior || (timestamp === prior && email.direction === 'inbound')) latest.set(key, email);
   }
   for (const email of latest.values()) {
     if (email.direction !== 'inbound') continue;

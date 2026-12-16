@@ -4,24 +4,22 @@ import Link from 'next/link';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { receiptQuery } from '@/lib/email-delivery';
 import { supabase } from '@/lib/supabase';
-import { ACTION_LABELS, actionCoverage, buildActions, type ActionEmail, type ActionItem, type ActionKind, type TrialStage } from '@/lib/action-center';
+import { ACTION_LABELS, ActionListShift, actionCoverage, buildActions, readActionPages, type ActionEmail, type ActionItem, type ActionKind, type TrialStage } from '@/lib/action-center';
 import type { Contact, Task } from '@/lib/types';
 import { productLabel } from '@/lib/product-label';
 import { Button, Select, PageLoader } from '@/components/ui';
 
-async function readPages<T>(table: string, columns: string, signal: AbortSignal) {
-  const rows: T[] = [];
-  for (let offset = 0; offset < 5000; offset = rows.length) {
+function readPages<T extends { id: string }>(table: string, columns: string, signal: AbortSignal) {
+  return readActionPages<T>(async (from, to) => {
+    if (signal.aborted) throw new Error('aborted');
     const source = table === 'email_messages' ? receiptQuery(supabase, columns) : supabase.from(table).select(columns);
-    let query = source.order('created_at', { ascending: false }).order('id').range(offset, offset + 499).abortSignal(signal);
+    let query = source.order('created_at', { ascending: false }).order('id').range(from, to).abortSignal(signal);
     if (table === 'tasks') query = query.eq('status', 'pending');
     // Include lifecycle evidence: excluding it makes manual-task gaps look like no contact.
     const { data, error } = await query;
     if (error) throw error;
-    rows.push(...(data as unknown as T[]));
-    if (!data.length) return { rows, limited: false };
-  }
-  return { rows, limited: true };
+    return data as unknown as T[];
+  });
 }
 const CONTACT_COLUMNS = 'id,name,company,produto,status,prospecting_pool,account_status,account_updated_at,updated_at';
 
@@ -39,7 +37,7 @@ export default function ActionsPage() {
   const [kind, setKind] = useState<ActionKind | 'all'>('all');
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'shift' | 'query' | null>(null);
   const [limited, setLimited] = useState(false);
   const [tasksComplete, setTasksComplete] = useState(true);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
@@ -51,17 +49,23 @@ export default function ActionsPage() {
       return Promise.all([
       // account_activation chega pela migration 20261202190000; sem ela, a lista segue sem a etapa.
       readPages<Contact>('contacts', `${CONTACT_COLUMNS},account_activation`, controller.signal)
-        .catch(() => readPages<Contact>('contacts', CONTACT_COLUMNS, controller.signal)),
+        .catch((reason) => {
+          if (!['42703', 'PGRST204'].includes(reason?.code) || !String(reason.message).includes('account_activation')) throw reason;
+          return readPages<Contact>('contacts', CONTACT_COLUMNS, controller.signal);
+        }),
       readPages<Task>('tasks', 'id,title,contact_id,due_date,status', controller.signal),
       readPages<ActionEmail>('email_messages', 'id,contact_id,product,direction,category,source_key,status,sent_at,created_at,subject,delivered_at,bounced_at', controller.signal),
       ]);
     }).then(([contacts, tasks, emails]) => {
       if (controller.signal.aborted) return;
       // Absence of a task is only meaningful when the task query is complete.
-      setItems(buildActions(contacts.rows, tasks.rows, emails.rows).filter((item) => !tasks.limited || item.kind !== 'next_step'));
+      const next = buildActions(contacts.rows, tasks.rows, emails.rows).filter((item) => !tasks.limited || item.kind !== 'next_step');
+      setItems(next);
+      setProduct((current) => next.some((item) => item.product === current) ? current : 'all');
+      setKind((current) => tasks.limited && current === 'next_step' ? 'all' : current);
       setLimited(contacts.limited || tasks.limited || emails.limited); setCheckedAt(new Date()); setPage(0);
       setTasksComplete(!tasks.limited);
-    }).catch(() => { if (!controller.signal.aborted) setError(true); })
+    }).catch((failure) => { if (!controller.signal.aborted) setError(failure instanceof ActionListShift ? 'shift' : 'query'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [version]);
@@ -71,8 +75,10 @@ export default function ActionsPage() {
     && (kind !== 'trial' || stage === 'all' || stage === item.trialStage));
   const { byContact, multiple, unlinked } = actionCoverage(visible);
   return <div className="mx-auto max-w-6xl space-y-4">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Central de ações</h1><p className="mt-1 text-sm text-muted">O próximo passo de cada produto, com acesso ao histórico do contato.</p></div><Button variant="secondary" size="sm" disabled={loading} onClick={() => { setLoading(true); setError(false); setVersion((v) => v + 1); }}><RefreshCw className="h-3.5 w-3.5" /> Atualizar</Button></header>
-    {loading ? <PageLoader /> : error ? <div role="alert" className="rounded-xl border border-border p-5 text-sm">Não foi possível consultar todas as fontes. Atualize para tentar novamente ou <Link href="/login" className="text-brand underline">entre no CRM</Link> se sua sessão expirou.</div> : <>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Central de ações</h1><p className="mt-1 text-sm text-muted">O próximo passo de cada produto, com acesso ao histórico do contato.</p></div><Button variant="secondary" size="sm" disabled={loading} onClick={() => { setLoading(true); setError(null); setVersion((v) => v + 1); }}><RefreshCw className="h-3.5 w-3.5" /> Atualizar</Button></header>
+    {loading ? <PageLoader /> : error ? <div role="alert" className="rounded-xl border border-border p-5 text-sm">
+      {error === 'shift' ? 'A lista mudou durante as duas tentativas de leitura. Atualize para conferir a fila.' : <>Não foi possível consultar todas as fontes. Atualize para tentar novamente ou <Link href="/login" className="text-brand underline">entre no CRM</Link> se sua sessão expirou.</>}
+    </div> : <>
       {limited && <p role="status" className="text-sm text-muted">Visão parcial: até 5.000 registros recentes por fonte. A indicação de próximo passo fica oculta quando a consulta de tarefas está incompleta.</p>}
       <div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-sm">Produto <Select value={product} onChange={(e) => { setProduct(e.target.value); setStage('all'); setPage(0); }}><option value="all">Todos os produtos</option>{products.map((p) => <option key={p} value={p}>{productLabel(p)}</option>)}</Select></label><span className="text-xs text-muted">{checkedAt && `Consultado às ${checkedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`}</span></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(ACTION_LABELS).map(([key, label]) => <button key={key} disabled={key === 'next_step' && !tasksComplete} aria-pressed={kind === key} onClick={() => { setKind(kind === key ? 'all' : key as ActionKind); setStage('all'); setPage(0); }} className={`rounded-xl border p-3 text-left disabled:opacity-50 ${kind === key ? 'border-brand bg-brand/10' : 'border-border bg-surface hover:bg-surface-2'}`}><span className="block text-xs text-muted">{label}</span><span className="mt-1 block text-xl font-semibold tabular-nums">{key === 'next_step' && !tasksComplete ? '—' : scoped.filter((item) => item.kind === key).length}</span></button>)}</div>

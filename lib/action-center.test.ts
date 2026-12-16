@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionCoverage, buildActions, type ActionEmail } from './action-center';
+import { actionCoverage, readActionPages, buildActions, type ActionEmail } from './action-center';
 import type { Contact, Task } from './types';
 const contact = (id: string, extra: Partial<Contact> = {}): Contact => ({ id, name: 'Teste sintético', status: 'Lead', produto: 'barberias', ...extra });
 const task = (extra: Partial<Task>): Task => ({ id: 't', title: 'Revisar', status: 'pending', due_date: '2026-10-24', contact_id: 'c', ...extra } as Task);
@@ -90,4 +90,86 @@ test('unlinked tasks and namesakes are not merged', () => {
   assert.equal(summary.byContact.size, 2);
   assert.equal(summary.multiple, 0);
   assert.equal(actionCoverage([]).byContact.size, 0);
+});
+
+const synthetic = (n: number) => Array.from({ length: n }, (_, i) => ({id: 'r' + i}));
+test('pagination covers short and capped sources without losing the boundary or inflating counts', async () => {
+  for (const cap of [100, 500]) {
+    for (const n of [0, 1, 2, 99, 100, 101, 499, 500, 501, 998, 999, 1000, 4999, 5000, 5001]) {
+      const data = synthetic(n);
+      let calls = 0;
+      const result = await readActionPages(async (from, to) => {
+        assert.ok(++calls < 60);
+        assert.ok(from >= 0 && to < 5000 && to - from < 500);
+        return data.slice(from, Math.min(from + cap, to + 1));
+      });
+      assert.equal(result.limited, n >= 5000);
+      assert.deepEqual(result.rows, data.slice(0, 5000));
+    }
+  }
+});
+test('one shifted source restarts once on insertion, deletion or duplicate IDs', async () => {
+  for (const n of [500, 501, 999, 1000, 1350, 4999, 5000, 5001]) {
+    for (const change of ['insert', 'delete', 'duplicate']) {
+      let list = synthetic(n);
+      let calls = 0;
+      const result = await readActionPages(async (from, to) => {
+        const first = calls++ === 0;
+        assert.ok(calls < 17);
+        const page = list.slice(from, to + 1);
+        if (first) {
+          if (change === 'insert') list = [{id:'extra'}, ...list];
+          if (change === 'delete') list = list.slice(1);
+          if (change === 'duplicate') page[4] = page[1];
+        }
+        return page;
+      });
+      assert.equal(result.limited, list.length >= 5000);
+      assert.deepEqual(result.rows, list.slice(0, 5000));
+    }
+  }
+});
+test('a second shift, a repetition away from the boundary or missing IDs cannot certify coverage', async () => {
+  for (const fault of ['shift', 'duplicate', 'missing']) {
+    let restarts = 0;
+    const list = synthetic(550);
+    await assert.rejects(readActionPages(async (from, to) => {
+      if (from === 0) restarts++;
+      const page = list.slice(from, to + 1);
+      if (from && fault === 'shift') return page.slice(1);
+      if (from && fault === 'duplicate') page[1] = list[7];
+      if (from && fault === 'missing') page[2] = {id: ''};
+      return page;
+    }), /changed during pagination/);
+    assert.equal(restarts, 2);
+  }
+  let calls = 0;
+  await assert.rejects(readActionPages(async () => { calls++; throw new Error('read failed'); }), /read failed/);
+  assert.equal(calls, 1);
+});
+test('a late shift on a later page discards the original result including its previous full pages', async () => {
+  let list = synthetic(1640);
+  let calls = 0;
+  const result = await readActionPages(async (from, to) => {
+    const page = list.slice(from, to + 1);
+    if (++calls === 3) list = list.slice(1);
+    return page;
+  });
+  assert.deepEqual(result.rows, list);
+});
+test('same title and date are allowed for two distinct pending tasks on the same record', async () => {
+  const rows = [task({ id: 'a' }), task({ id: 'b' })];
+  const data = await readActionPages(async (a,b) => rows.slice(a, b + 1));
+  const visible = buildActions([contact('c')], data.rows, [], now);
+  assert.equal(visible.length, 2);
+  assert.equal(actionCoverage(visible).byContact.get('c'), 2);
+});
+test('microseconds decide whether an inbound message still needs review, never arrival order', () => {
+  const inbound = email({id:'in',sent_at:'2026-10-24T10:00:00.111201Z'});
+  for (const [when, count] of [['111200',1],['111201',1],['111202',0]] as const) {
+    const out = email({id:'out',direction:'outbound',status:'sent',sent_at:'2026-10-24T07:00:00.'+when+'-03:00'});
+    for (const messages of [[out,inbound],[inbound,out]]) {
+      assert.equal(buildActions([contact('c')],[],messages,now).filter(a => a.kind === 'reply').length,count);
+    }
+  }
 });
