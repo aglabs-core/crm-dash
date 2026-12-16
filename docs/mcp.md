@@ -98,3 +98,27 @@ O backend de cada produto envia `POST /api/integrations/feedback` com `Authoriza
 Aparece como `ativacao_no_produto` na busca, na ficha e em `crm_contas_produto`, e por grupo em `crm_resumo` (`ativacao_no_produto`, `testes_encerrados_por_ativacao`) e em `crm_prioridades`. `sem_registro` é ausência de marco (eventos anteriores ao contrato ou falha de envio), não prova de que a conta não foi usada. Primeira reserva pode ser teste do próprio dono.
 
 Enquanto a migration não estiver aplicada, as leituras do MCP e da tela de ações seguem sem a coluna e mostram a etapa como `sem_registro`, em vez de falhar.
+
+### Conferência dos totais
+
+O resumo inclui `pagamentos_sem_data` e `receita_sem_data`. São recebimentos positivos em reais, descontados os estornos, sem data informada. Fazem parte do acumulado. Não adicionar ao total nem atribuir a um mês por aproximação.
+
+No funil, `entregues_com_data` conta recibos datados válidos. `entregues` também inclui status legado compatível se não houver sinal de falha. A última devolução temporária só perde efeito com um recibo de entrega estritamente posterior. Compara-se a ocorrência do evento, mesmo se o retorno chegar em outra ordem. Falha definitiva prevalece sobre entrega e interação. A consulta traz até três datas por mensagem, sem texto do provedor. `falhas_temporarias` detalha um subconjunto das falhas e fica fora das entregas em espera. `sinais_sem_entrega` mede mensagens com abertura, clique ou resposta fora do grupo entregue. Os números brutos de interação continuam visíveis. As taxas de abertura, clique e resposta só incluem as mensagens do grupo entregue no numerador. Nenhum desses agregados autoriza envio ou decide elegibilidade.
+
+O produto Barberias pode apresentar `bookingCohort`. Repassar apenas a contagem de contas dos 30 dias móveis, as que já tiveram sete dias de observação, as que ainda aguardam esse prazo e a fração com primeira reserva nos sete primeiros dias entre as observadas. Sem denominador a taxa é nula. Sem o bloco, a coorte está indisponível. A janela acumulada do app continua separada. Reservas manuais ou canceladas podem estar no registro.
+
+O painel de campanhas lê a visão `email_source_summary` para todo o histórico, enquanto a consulta de e-mails usa a janela solicitada. A migração `email_summary_delivery_evidence` mantém as colunas e o isolamento por usuário. Nas duas leituras, agendados e datas futuras ficam fora dos envios e das taxas de entrega. A tela inicial e o resumo por integração usam a mesma regra para o acumulado, datas ausentes e limites do mês em Brasília.
+
+### Conferência local da assinatura no Barberias
+
+`metrics.payingAccounts` é a contagem local por status da assinatura e pode incluir conta suspensa ou sem referência no provedor. Não comprova recebimento. A extensão opcional `subscriptionEvidence` (versão 1, base `current_active_status_and_local_history`) conta, entre esses mesmos registros, referências de cliente e assinatura preenchidas, histórico de fatura positiva até a consulta e a interseção dos dois grupos. Uma fatura pode ser de outra vigência. A ausência do bloco preserva o restante das métricas e indica que a conferência não está disponível. A projeção descarta campos adicionais e valida a consistência dos grupos. Nenhuma identificação ou valor é transmitido por este bloco.
+
+### Qualidade dos identificadores no resumo geral
+
+Sem filtro de produto, `crm_resumo` acrescenta `qualidade_produto`. Cada distribuição contém `total`, `ausente`, `texto_livre` e `formato_aceito`. As três parcelas são exclusivas. O formato é o mesmo usado no filtro MCP após normalização. Ele não comprova interesse, vínculo com o pedido ou conversão. O campo de interesse na interface continua livre.
+
+- `entradas_30d` inclui fichas fora da prospecção nos últimos 30 dias até a consulta, inclusive os limites. `a_qualificar_30d` é o subconjunto que ainda está em Contato.
+- `pagamentos_pagos_brl` usa o produto do lançamento em BRL com estado `paid` até o corte, inclusive sem data. É uma contagem de registros. Os cálculos de receita se mantêm separados e podem incluir saldo parcialmente estornado.
+- Em `por_produto`, só os códigos explícitos de `lib/product-filter.ts` são publicados. Uma etiqueta livre, inclusive com aparência de código ou com a grafia literal `sem_produto`, vira um grupo opaco `_texto_livre_N`. A quantidade de grupos e as somas são preservadas, sem propagar esses textos. A numeração só vale na resposta atual e não é um identificador consultável. Apenas ausência continua em `sem_produto`. O filtro informado pelo operador ainda aceita um código histórico válido. Não deduza um produto do nome, do canal ou de outra compra da pessoa.
+
+O resumo filtrado não inclui a distribuição geral. Uma versão anterior pode omitir o bloco. Nesse caso, indicar falta de medição.

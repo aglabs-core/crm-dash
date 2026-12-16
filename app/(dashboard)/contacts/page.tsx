@@ -2,7 +2,8 @@
 
 import { contactNameInput, contactNamePayload, contactName, contactInitials } from '@/lib/contact-name';
 import { isCustomerDowngrade, CLIENT_TRANSITION_MESSAGE } from '@/lib/contact-transition';
-import { productLabel } from '@/lib/product-label';
+import { productLabel, productOptionLabel } from '@/lib/product-label';
+import { ProductInterestField } from '@/components/ProductInterestField';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -361,7 +362,7 @@ export default function Contacts() {
           </div>
           <Button variant="secondary" onClick={() => setFiltersOpen(true)} className="sm:ml-auto"><SlidersHorizontal className="h-4 w-4" /> Filtrar contatos</Button>
           <span className="text-xs text-muted">{totalFound} contatos encontrados</span>
-          {(situacao !== 'Todos' || productFilter !== 'Todos' || originFilter !== 'Todos') && <p className="w-full text-xs text-muted">Exibindo: {situacao === 'Todos' ? 'toda a base' : situacao === 'base' ? 'contatos a qualificar' : situacao === 'pipeline' ? 'funil' : situacao === 'clientes' ? 'clientes' : situacao === 'prospeccao' ? 'prospecção' : 'arquivados'}{productFilter !== 'Todos' ? ` · ${productFilter === '__undefined__' ? 'Produto a definir' : productLabel(productFilter)}` : ''}{originFilter !== 'Todos' ? ` · ${originLabel(originFilter)}` : ''}</p>}
+          {(situacao !== 'Todos' || productFilter !== 'Todos' || originFilter !== 'Todos') && <p className="w-full text-xs text-muted">Exibindo: {situacao === 'Todos' ? 'toda a base' : situacao === 'base' ? 'contatos a qualificar' : situacao === 'pipeline' ? 'funil' : situacao === 'clientes' ? 'clientes' : situacao === 'prospeccao' ? 'prospecção' : 'arquivados'}{productFilter !== 'Todos' ? ` · ${productFilter === '__undefined__' ? 'Produto a definir' : productOptionLabel(productFilter)}` : ''}{originFilter !== 'Todos' ? ` · ${originLabel(originFilter)}` : ''}</p>}
           <Modal open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Organizar contatos">
             <div className="space-y-4 [&_select]:w-full">
           <Select aria-label="Filtrar situação" value={situacao} onChange={(e) => setSituacao(e.target.value as typeof situacao)} className="sm:w-44">
@@ -382,7 +383,7 @@ export default function Contacts() {
             <option value="__undefined__">Produto a definir</option>
             {products.map((p) => (
               <option key={p} value={p}>
-                {productLabel(p)}
+                {productOptionLabel(p)}
               </option>
             ))}
           </Select>
@@ -644,15 +645,11 @@ export default function Contacts() {
             </Field>
             <div />
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="Produto de interesse" htmlFor="produto">
-              <Input
-                id="produto"
-                value={formData.produto}
-                onChange={(e) => setFormData({ ...formData, produto: e.target.value })}
-                placeholder="Deixe vazio se ainda não foi identificado"
-              />
-            </Field>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <ProductInterestField
+              value={formData.produto}
+              onChange={(produto) => setFormData({ ...formData, produto })}
+            />
             <Field label="LP URL" htmlFor="lp_url">
               <Input
                 id="lp_url"

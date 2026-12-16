@@ -1,4 +1,5 @@
-import type { Contact, Task } from './types';
+import { hasDelivery, failedDelivery, type Receipt } from './email-delivery';
+import type { AccountActivation, Contact, Task } from './types';
 import { accountActivationMeta } from './email-ledger';
 
 export const ACTION_LABELS = {
@@ -8,8 +9,9 @@ export const ACTION_LABELS = {
   next_step: 'Sem tarefa manual',
 } as const;
 export type ActionKind = keyof typeof ACTION_LABELS;
-export type ActionItem = { id: string; kind: ActionKind; product: string; title: string; detail: string; href: string; at: string | null };
-export type ActionEmail = { id: string; contact_id: string | null; product: string | null; direction: string; category: string; status: string; sent_at: string | null; created_at: string; subject: string | null; source_key?: string; delivered_at?: string | null };
+export type TrialStage = AccountActivation | 'sem_registro';
+export type ActionItem = { trialStage?: TrialStage; id: string; kind: ActionKind; product: string; title: string; detail: string; href: string; at: string | null };
+export type ActionEmail = Receipt & { id: string; contact_id: string | null; product: string | null; direction: string; category: string; sent_at: string | null; created_at: string; subject: string | null; source_key?: string };
 
 /** Signals for human review, never a stage change or permission to send. */
 export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionEmail[], now = new Date()): ActionItem[] {
@@ -17,7 +19,7 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
   const pending = new Set(tasks.filter((t) => t.status === 'pending' && t.contact_id).map((t) => t.contact_id));
   const lifecycleDelivered = new Set(emails.filter((e) => e.direction === 'outbound' && e.category === 'automacao'
     && e.product === 'barberias' && e.source_key?.startsWith('barberias.trial.')
-    && (e.delivered_at || ['delivered', 'opened', 'clicked', 'replied'].includes(e.status))
+    && hasDelivery(e)
     && Number.isFinite(Date.parse(e.sent_at || e.created_at)) && Date.parse(e.sent_at || e.created_at) <= now.getTime())
     .map((e) => e.contact_id));
   const actions: ActionItem[] = [];
@@ -35,7 +37,7 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
     const base = { product: contact.produto || 'sem produto', title: contact.name || contact.company || 'Contato', href: `/contacts/${contact.id}` };
     if (contact.account_status === 'trial_encerrado' && contact.status !== 'Cliente') {
       const activation = accountActivationMeta(contact.account_activation)?.label;
-      actions.push({ ...base, id: `trial:${contact.id}`, kind: 'trial', detail: `Encerramento confirmado pelo aplicativo${activation ? ` · ${activation}` : ''} · revisar conta e histórico`, at: contact.account_updated_at || null });
+      actions.push({ ...base, id: `trial:${contact.id}`, kind: 'trial', trialStage: activation && contact.account_activation ? contact.account_activation : 'sem_registro', detail: `Encerramento confirmado pelo aplicativo${activation ? ` · ${activation}` : ''} · revisar conta e histórico`, at: contact.account_updated_at || null });
     }
     if (['Lead', 'Contatado', 'Atendimento', 'Proposta', 'Pagamento'].includes(contact.status) && !pending.has(contact.id)) {
       actions.push({ ...base, id: `next:${contact.id}`, kind: 'next_step', detail: `${contact.status} · sem tarefa manual pendente${contact.produto === 'barberias' && lifecycleDelivered.has(contact.id) ? ' · e-mail do ciclo de teste entregue; conferir histórico antes de nova abordagem' : ''}`, at: contact.updated_at || null });
@@ -45,7 +47,7 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
   const latest = new Map<string, ActionEmail>();
   for (const email of emails) {
     if (!email.contact_id || ['automacao', 'transacional'].includes(email.category)) continue;
-    if (email.direction === 'outbound' && !['sent', 'delivered', 'opened', 'clicked', 'replied'].includes(email.status)) continue;
+    if (email.direction === 'outbound' && (failedDelivery(email) || !['sent', 'delivered', 'opened', 'clicked', 'replied'].includes(email.status))) continue;
     const key = `${email.contact_id}:${email.product || ''}`;
     const previous = latest.get(key);
     const timestamp = Date.parse(email.sent_at || email.created_at);
