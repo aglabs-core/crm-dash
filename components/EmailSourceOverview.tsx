@@ -45,7 +45,7 @@ export function EmailSourceOverview({ product = 'barberias', workspace = 'sistem
     <Card className="overflow-hidden">
       <div className="border-b border-border p-5">
         <h2 className="font-semibold text-fg">{workspace === 'sistema' ? 'Testes, recuperação e mensagens do sistema' : workspace === 'prospeccao' ? 'Lotes de prospecção' : 'Envios de campanhas'}</h2>
-        <p className="mt-1 text-xs text-muted">Histórico acumulado por mensagem neste produto e grupo. Taxa de entrega: entregues / registrados na origem. As contagens dependem dos eventos recebidos; zero respostas não comprova captura da caixa de entrada. Aberturas e cliques são sinais auxiliares; resposta só aparece quando registrada no ledger.</p>
+        <p className="mt-1 text-xs text-muted">Histórico de envios deste grupo, sem agendamentos ou datas futuras. O percentual compara as entregas com os envios. Uma devolução sem recibo posterior prevalece sobre o clique ou a abertura. As interações são sinais brutos. Zero respostas pode indicar falta de registro na caixa de entrada.</p>
         <div className="mt-4 flex flex-wrap gap-2" aria-label="Filtrar resultados de e-mail">{([['all', 'Todas as origens'], ['replied', 'Com respostas'], ['attention', 'Falhas ou descadastros']] as const).map(([id, label]) => <Button key={id} variant={focus === id ? 'primary' : 'secondary'} aria-pressed={focus === id} onClick={() => { setFocus(id); setPage(0); setRows(null); setFailed(false); }}>{label}</Button>)}</div>
       </div>
       <div className="overflow-x-auto">

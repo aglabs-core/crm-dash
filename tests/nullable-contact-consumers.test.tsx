@@ -285,3 +285,43 @@ it('context failure leaves cards visible and lets the operator clear the task fi
   await user.click(shortcut);
   expect(screen.queryByText('Filtro de tarefas indisponível. Exibindo todos os contatos.')).toBeNull();
 });
+
+it('orienta sobre o filtro sem converter o produto histórico ou gravar durante a digitação', async () => {
+  api.row.produto = 'Desenvolvimento web';
+  const user = userEvent.setup();
+  render(<ConfirmProvider><Contacts /></ConfirmProvider>);
+  await user.click(await screen.findByRole('button', { name: 'Editar' }));
+  const input = screen.getByLabelText('Produto de interesse') as HTMLInputElement;
+  const help = document.getElementById(input.getAttribute('aria-describedby')!)!;
+  expect(input.value).toBe('Desenvolvimento web');
+  expect(help.textContent).toContain('não encontra');
+  expect(help.getAttribute('aria-live')).toBe('polite');
+  await user.clear(input);
+  expect(help.textContent).toContain('Deixe em branco');
+  await user.type(input, 'Loja_teste');
+  expect(help.textContent).toContain('Formato aceito');
+  await user.clear(input);
+  await user.type(input, 'BarberPro');
+  expect(help.textContent).toContain('como barberias');
+  expect(api.writes).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: /^Salvar/ }));
+  await waitFor(() => expect(api.writes).toHaveLength(1));
+  expect(api.writes[0]).toMatchObject({ table: 'contacts', id: 'synthetic-null-contact', payload: { produto: 'BarberPro' } });
+});
+
+for (const [area, Page] of [['contatos', Contacts], ['funil', Deals]] as const) {
+  it(area + ' preserva o texto livre e não cria outra ação ao salvar', async () => {
+    api.row.produto = 'Minha loja';
+    const user = userEvent.setup();
+    render(<ConfirmProvider><Page /></ConfirmProvider>);
+    expect(await screen.findByText('Sem nome')).toBeTruthy();
+    if (area === 'funil') await user.click(screen.getByLabelText('Ações da oportunidade'));
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const input = screen.getByLabelText('Produto de interesse') as HTMLInputElement;
+    expect(input.value).toBe('Minha loja');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toContain('não encontra');
+    await user.click(screen.getByRole('button', { name: /^Salvar/ }));
+    await waitFor(() => expect(api.writes).toHaveLength(1));
+    expect(api.writes[0].payload.produto).toBe('Minha loja');
+  });
+}

@@ -11,6 +11,10 @@ relatórios — construído com **Next.js 15 (App Router)**, **React 19**,
   win/loss) e widgets acionáveis (tarefas vencidas, negócios fechando, parados).
 - **Funil de vendas** Kanban com arrastar-e-soltar, incluindo o estágio
   `Arquivado` (com motivo) para uma taxa de ganho honesta. A base fria fica fora do funil.
+- **Produto de interesse** em Contatos e no Funil. A orientação do formulário
+  usa o mesmo formato do filtro dos agentes. Texto livre continua válido na
+  ficha. Confirme o código antes de trocá-lo. Interesse não confirma compra.
+  Os filtros locais distinguem os códigos com o mesmo nome de exibição.
 - **Contato 360°**: página de detalhe com posição no funil, tarefas e uma linha do
   tempo de atividades (notas, ligações, e-mails, reuniões, mudanças de estágio).
 - **Tarefas** vinculadas a contatos, com destaque de vencidas.

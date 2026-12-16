@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PaymentTransaction } from './types';
-import { paymentMonthRevenue, paymentProducts, paymentRevenue } from './payment-analytics';
+import { paymentMonthRevenue, paymentProducts, paymentRevenue, recordedPayments } from './payment-analytics';
 import { receiptMonth } from './finance-workspace';
 
 const payment = (id: string, overrides: Partial<PaymentTransaction> = {}): PaymentTransaction => ({
@@ -46,4 +46,22 @@ test('counts repeat purchases and refunds by payment, product, and paid month', 
     { produto: 'LocalSite', revenue: 170, count: 2 },
     { produto: 'Outro', revenue: 50, count: 1 },
   ]);
+});
+
+test('acumulado separa registros sem data, sem somar futuro, outra moeda e estornos', () => {
+  const now = new Date('2026-11-01T01:30:00Z');
+  const rows = [
+    payment('sem-data', { paid_at: null, net_amount: 90.12 }),
+    payment('anterior', { paid_at: now.toISOString(), net_amount: 50 }),
+    payment('futuro', { paid_at: '2026-11-01T02:00:00Z' }),
+    payment('cancelado', { paid_at: null, status: 'canceled' }),
+    payment('sem-data-outra-moeda', { paid_at: null, currency: 'USD' }),
+  ];
+  const result = recordedPayments(rows, now);
+  assert.equal(result.undatedCount, 1);
+  assert.equal(result.undatedAmount, 90.12);
+  assert.equal(paymentRevenue(result.included), 140.12);
+  assert.equal(paymentMonthRevenue(result.included, 2026, 9), 50);
+  assert.equal(paymentMonthRevenue(result.included, 2026, 10), 0);
+  assert.equal(rows.length, 5);
 });

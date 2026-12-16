@@ -431,3 +431,141 @@ test('busca e ficha mostram a etapa de uso quando o CRM a conhece', async () => 
   const card = (await call('crm_contato', { contato_id: CONTACT }, READER)).result!.structuredContent as Record<string, any>;
   assert.equal(card.contato.ativacao_no_produto, null);
 });
+
+test('abertura depois de falha sem recibo não vira entrega e a taxa usa só a população entregue', async () => {
+  const { store } = fakeStore();
+  const at = '2026-10-20T12:01:00Z';
+  const base: McpEmailRow = { direction: 'outbound', category: 'prospeccao', source_key: 'campanha.antiga', product: 'barberias', status: 'opened', campaign_id: null, sent_at: at, delivered_at: null, opened_at: at, clicked_at: null, replied_at: null };
+  const bounce = { ...base, bounced_at: at, clicked_at: at };
+  store.emailMessagesSince = async () => [bounce, { ...base, delivered_at: at }, { ...base, opened_at:null, status:'soft_bounced', bounced_at: at }];
+  const x = (await call('crm_funil_emails', { dias: 30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  for (const f of [x.total, x.por_categoria.prospeccao, x.por_origem[0]]) {
+    assert.equal(f.entregues, 1);
+    assert.equal(f.falhas, 2);
+    assert.equal(f.entregues_com_data, 1);
+    assert.equal(f.sinais_sem_entrega, 1);
+    assert.equal(f.taxa_abertura, 100);
+    assert.equal(f.taxa_clique, 0);
+  }
+  assert.equal(x.entregues_sem_resposta, 1);
+  assert.equal(x.aguardando_entrega, 0);
+  assert.equal(x.falhas_temporarias, 1);
+});
+
+test('não inventa recibo para status legado e separa falha anterior de entrega posterior', async () => {
+  const { store } = fakeStore();
+  const base: McpEmailRow = { direction: 'outbound', category: 'transacional', source_key: 'email.antigo', product: 'barberias', status: 'clicked', campaign_id: null, sent_at: '2026-10-20T09:00:00Z', delivered_at: null, opened_at: null, clicked_at: '2026-10-22T09:00:00Z', replied_at: null };
+  store.emailMessagesSince = async () => [base, { ...base, bounced_at: base.sent_at, delivered_at: '2026-10-21T09:00:00Z' }, { ...base, delivered_at: base.sent_at, bounced_at: '2026-10-21T09:00:00Z' }];
+  const x = (await call('crm_funil_emails', { dias:30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  assert.equal(x.total.entregues, 2);
+  assert.equal(x.total.entregues_com_data, 1);
+  assert.equal(x.total.falhas, 1);
+  assert.equal(x.total.sinais_sem_entrega, 1);
+  assert.equal(x.total.taxa_clique, 100);
+});
+
+test('receita sem data reconcilia com o total sem entrar nos meses ou vazar registros', async () => {
+  const { store } = fakeStore();
+  store.paymentsSince = async () => [
+    { currency:'BRL', status:'paid', net_amount: 10.95, paid_at: null },
+    { currency:'BRL', status:'paid', net_amount: 19.05, paid_at: '2026-10-20T00:00:00Z' },
+    { currency:'BRL', status:'refunded', net_amount: 55, paid_at: null },
+    { currency:'USD', status:'paid', net_amount: 40, paid_at: null },
+    { currency:'BRL', status:'paid', net_amount: 17, paid_at: '2027-01-01T00:00:00Z' },
+  ] as PaymentTransaction[];
+  const x = (await call('crm_resumo', {}, READER, store)).result!.structuredContent as Record<string, unknown>;
+  assert.equal(x.receita_total, 30);
+  assert.equal(x.receita_sem_data, 10.95);
+  assert.equal(x.pagamentos_sem_data, 1);
+  assert.equal(x.receita_mes, 19.05);
+  assert.equal(x.receita_mes_anterior, 0);
+});
+
+
+test('resumo geral mede formato das entradas sem classificar contatos ou devolver rótulos livres', async () => {
+  const { store } = fakeStore();
+  const form = { status: 'Contato', prospecting_pool: false, created_at: NOW.toISOString() };
+  store.funnelContacts = async () => [
+    { ...form, produto: '  ' },
+    { ...form, produto: ' BarberPro ', status: 'Proposta' },
+    { ...form, produto: 'Rótulo privado' },
+    { ...form, produto: ' rótulo PRIVADO ', created_at: '2026-09-23T15:00:00Z' },
+    { ...form, produto: 'Frase interna' },
+    { ...form, produto: 'Frase interna', prospecting_pool: true },
+    { ...form, produto: 'mecard', created_at: '2026-09-23T14:59:59Z' },
+    { ...form, produto: 'mecard', created_at: '2026-10-23T15:00:01Z' },
+    { ...form, produto: 'mecard', created_at: 'inválido' },
+  ];
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.doesNotMatch(JSON.stringify(response), /rótulo privado|frase interna/i);
+  assert.deepEqual(data.qualidade_produto.entradas_30d, { total: 5, ausente: 1, texto_livre: 3, formato_aceito: 1 });
+  assert.equal(data.qualidade_produto.a_qualificar_30d, 4);
+  assert.equal(data.novos_7d, 4);
+  assert.equal(data.novos_30d, 5);
+  assert.equal(data.por_produto.mecard.novos_30d, 0);
+  assert.equal(data.por_produto.sem_produto.novos_30d, 1);
+  assert.equal(data.por_produto.barberias.novos_30d, 1);
+  const hidden = Object.keys(data.por_produto).filter(key => key.startsWith('_texto_livre_'));
+  assert.equal(hidden.length, 2);
+  assert.equal(hidden.reduce((n, key) => n + data.por_produto[key].novos_30d, 0), 3);
+  assert.equal(hidden.reduce((n, key) => n + data.por_produto[key].base_prospeccao, 0), 1);
+  const scoped = await call('crm_resumo', { produto: 'barberias' }, READER, store);
+  assert.equal(scoped.result!.structuredContent!.qualidade_produto, undefined);
+  assert.equal(scoped.result!.structuredContent!.novos_30d, 1);
+});
+
+test('cobertura de pagamento segue o próprio lançamento BRL pago e o corte, sem presumir correspondência', async () => {
+  const { store } = fakeStore();
+  const base = { contact_id: null, product: 'mecard', currency: 'BRL', net_amount: 50, status: 'paid' as const, paid_at: NOW.toISOString() };
+  store.funnelContacts = async () => [];
+  store.paymentsSince = async () => [
+    base, { ...base, paid_at: null, product: 'Nome da oferta' }, { ...base, product: null },
+    { ...base, paid_at: '2026-10-23T15:00:01Z' }, { ...base, currency: 'USD' },
+    { ...base, status: 'refunded' }, { ...base, status: 'partially_refunded' },
+  ];
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.deepEqual(data.qualidade_produto.pagamentos_pagos_brl, { total: 3, ausente: 1, texto_livre: 1, formato_aceito: 1 });
+  assert.deepEqual(data.qualidade_produto.entradas_30d, { total: 0, ausente: 0, texto_livre: 0, formato_aceito: 0 });
+  assert.equal(data.pagamentos_sem_data, 1);
+  assert.equal(data.receita_total, 200); // Inclui o saldo parcial sem tratá-lo como lançamento de estado paid.
+  assert.doesNotMatch(JSON.stringify(response), /Nome da oferta/);
+});
+
+test('código digitado fora do catálogo é opaco no resumo e continua consultável por escolha explícita', async () => {
+  const { store } = fakeStore();
+  const form = { status: 'Contato', prospecting_pool: false, created_at: NOW.toISOString() };
+  const legacy = 'projeto-ficticio-sigiloso';
+  store.funnelContacts = async () => [legacy, 'sem_produto', '', 'localsite', 'constructor', 'barberpro'].map(produto => ({ ...form, produto }));
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.doesNotMatch(JSON.stringify(response), /projeto-ficticio-sigiloso|constructor/);
+  assert.equal(data.por_produto.sem_produto.novos_30d, 1);
+  assert.equal(data.por_produto.localsite.novos_30d, 1);
+  assert.equal(data.por_produto.barberias.novos_30d, 1);
+  const hidden = Object.keys(data.por_produto).filter(k => k.startsWith('_texto_livre_'));
+  assert.equal(hidden.length, 3);
+  assert.equal(data.novos_30d, 6);
+  const scoped = await call('crm_resumo', { produto: legacy }, READER, store);
+  assert.equal(scoped.result!.structuredContent!.novos_30d, 1);
+});
+
+test('falha temporária seguida de clique ou nova devolução não fica oculta pelo status', async () => {
+  const { store } = fakeStore();
+  const at = '2026-10-20T12:01:00Z';
+  const temporary = [{ occurred_at: '2026-10-20T12:03:00Z' }];
+  const base: McpEmailRow = { direction:'outbound', category:'prospeccao', source_key:'teste.ordem',
+    product:'identificador-privado', status:'clicked', campaign_id:null, sent_at:at, clicked_at:at,
+    opened_at:at, replied_at:null, bounced_at:at, delivered_at:null, temporary };
+  store.emailMessagesSince = async () => [base, { ...base, delivered_at: '2026-10-20T12:02:00Z' },
+    { ...base, receipt: [{occurred_at:'2026-10-20T12:04:00Z'}] }, { ...base, permanent: temporary }];
+  const x = (await call('crm_funil_emails', { dias:30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  assert.equal(x.total.entregues, 1);
+  assert.equal(x.total.entregues_com_data, 1);
+  assert.equal(x.total.falhas, 3);
+  assert.equal(x.falhas_temporarias, 2);
+  assert.equal(x.total.sinais_sem_entrega, 3);
+  assert.equal(x.por_origem[0].produto, null);
+  assert.doesNotMatch(JSON.stringify(x), /identificador-privado|occurred_at/);
+});
