@@ -510,3 +510,40 @@ test('cobertura de pagamento segue o próprio lançamento BRL pago e o corte, se
   assert.equal(data.receita_total, 200); // Inclui o saldo parcial sem tratá-lo como lançamento de estado paid.
   assert.doesNotMatch(JSON.stringify(response), /Nome da oferta/);
 });
+
+test('código digitado fora do catálogo é opaco no resumo e continua consultável por escolha explícita', async () => {
+  const { store } = fakeStore();
+  const form = { status: 'Contato', prospecting_pool: false, created_at: NOW.toISOString() };
+  const legacy = 'projeto-ficticio-sigiloso';
+  store.funnelContacts = async () => [legacy, 'sem_produto', '', 'localsite', 'constructor', 'barberpro'].map(produto => ({ ...form, produto }));
+  const response = await call('crm_resumo', {}, READER, store);
+  const data = response.result!.structuredContent as Record<string, any>;
+  assert.doesNotMatch(JSON.stringify(response), /projeto-ficticio-sigiloso|constructor/);
+  assert.equal(data.por_produto.sem_produto.novos_30d, 1);
+  assert.equal(data.por_produto.localsite.novos_30d, 1);
+  assert.equal(data.por_produto.barberias.novos_30d, 1);
+  const hidden = Object.keys(data.por_produto).filter(k => k.startsWith('_texto_livre_'));
+  assert.equal(hidden.length, 3);
+  assert.equal(data.novos_30d, 6);
+  const scoped = await call('crm_resumo', { produto: legacy }, READER, store);
+  assert.equal(scoped.result!.structuredContent!.novos_30d, 1);
+});
+
+test('falha temporária seguida de clique ou nova devolução não fica oculta pelo status', async () => {
+  const { store } = fakeStore();
+  const at = '2026-10-20T12:01:00Z';
+  const temporary = [{ occurred_at: '2026-10-20T12:03:00Z' }];
+  const base: McpEmailRow = { direction:'outbound', category:'prospeccao', source_key:'teste.ordem',
+    product:'identificador-privado', status:'clicked', campaign_id:null, sent_at:at, clicked_at:at,
+    opened_at:at, replied_at:null, bounced_at:at, delivered_at:null, temporary };
+  store.emailMessagesSince = async () => [base, { ...base, delivered_at: '2026-10-20T12:02:00Z' },
+    { ...base, receipt: [{occurred_at:'2026-10-20T12:04:00Z'}] }, { ...base, permanent: temporary }];
+  const x = (await call('crm_funil_emails', { dias:30 }, READER, store)).result!.structuredContent as Record<string, any>;
+  assert.equal(x.total.entregues, 1);
+  assert.equal(x.total.entregues_com_data, 1);
+  assert.equal(x.total.falhas, 3);
+  assert.equal(x.falhas_temporarias, 2);
+  assert.equal(x.total.sinais_sem_entrega, 3);
+  assert.equal(x.por_origem[0].produto, null);
+  assert.doesNotMatch(JSON.stringify(x), /identificador-privado|occurred_at/);
+});

@@ -68,6 +68,9 @@ async function setup() {
   const deliveryEvidence = await readFile('supabase/migrations/20261214163403_email_summary_delivery_evidence.sql', 'utf8');
   await db.exec(deliveryEvidence);
   await db.exec(deliveryEvidence);
+  const latestEvidence = await readFile('supabase/migrations/20261216015750_latest_email_delivery_evidence.sql', 'utf8');
+  await db.exec(latestEvidence);
+  await db.exec(latestEvidence);
   const service = async <T = Record<string, unknown>>(sql: string, args: unknown[] = []) => {
     await db.exec('SET ROLE service_role');
     try { return await db.query<T>(sql, args); } finally { await db.exec('RESET ROLE'); }
@@ -482,5 +485,37 @@ test('o resumo por origem separa recibo, devolução e agendamento, com o acesso
     assert.deepEqual((await asUser(tenant,query)).rows, [{sent:8, delivered:3, failed:4, opened:2, replied:1}]);
     assert.equal((await asUser(other,query)).rows.length, 0);
     assert.equal((await db.query<{ok:boolean}>("SELECT NOT has_table_privilege('anon', 'public.email_source_summary', 'SELECT') AS ok")).rows[0].ok,true);
+  } finally { await db.close(); }
+});
+
+test('o último recibo ou erro efetivo vale por ocorrência sem apagar a primeira data nem misturar contas', async () => {
+  const { db, asUser } = await setup();
+  try {
+    const { rows: [{ id }] } = await db.query<{id:string}>(`INSERT INTO public.email_messages(user_id, contact_id, direction, provider,
+      category, source_key, product, address, subject, status, sent_at)
+      VALUES ('${tenant}', '${prospect}', 'outbound', 'mailbox', 'prospeccao', 'teste.ordem', 'barberias',
+      'dono@barbearia.example.invalid', 'Teste', 'accepted', '2026-04-01T03:00:00Z') RETURNING id`);
+    const query = "select sent::int, delivered::int, failed::int, clicked::int from public.email_source_summary where source_key='teste.ordem'";
+    const event = async (type: string, time: number, delivered: number) => {
+      const stamp = '2026-04-01T04:00:00.' + String(time).padStart(6,'0') + 'Z';
+      await db.query('select crm_ledger_private.apply_event($1,$2,null,$3,$4)', [id, type, type + '-' + time, stamp]);
+      assert.deepEqual((await asUser(tenant,query)).rows, [{ sent:1, clicked: type === 'soft_bounced' && time === 1 ? 0 : 1,
+        delivered, failed: 1-delivered }]);
+      assert.equal((await asUser(other,query)).rows.length, 0);
+    };
+    await event('soft_bounced', 1, 0);
+    await event('clicked', 5, 0);
+    await event('delivered', 2, 1);
+    await event('soft_bounced', 3, 0);
+    await event('delivered', 3, 0);
+    await event('delivered', 6, 1);
+    await event('soft_bounced', 4, 1);
+    await event('soft_bounced', 4, 1); // mesmo evento já aplicado
+    await event('bounced', 2, 0);
+    await event('delivered', 8, 0);
+    await event('unsubscribed', 9, 0);
+    const original = await db.query(`select delivered_at='2026-04-01T04:00:00.000002Z' as entrega,
+        bounced_at='2026-04-01T04:00:00.000001Z' as falha from public.email_messages where id=$1`, [id]);
+    assert.deepEqual(original.rows, [{ entrega:true, falha:true }]);
   } finally { await db.close(); }
 });

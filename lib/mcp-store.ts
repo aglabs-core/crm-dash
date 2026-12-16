@@ -1,3 +1,4 @@
+import { receiptQuery } from './email-delivery';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { CrmStore, McpContact, McpPaymentRow, McpEmailRow, McpFeedback, McpTask } from './mcp-server';
 import type { Contact } from './types';
@@ -135,7 +136,9 @@ export function supabaseCrmStore(): CrmStore | null {
       check(await client.from('activities').insert([{ user_id: uid, ...row }]));
     },
     async emailMessagesSince(iso) {
-      return paged<McpEmailRow>((from, to) => client.from('email_messages').select(EMAIL_COLUMNS).gte('sent_at', iso).order('id').range(from, to));
+      return paged<McpEmailRow>((from, to) => typedPage<McpEmailRow>(
+        receiptQuery(client, EMAIL_COLUMNS).gte('sent_at', iso).order('id').range(from, to)
+      ));
     },
     async feedback({ product, status, limit }) {
       let query = client.from('product_feedback')

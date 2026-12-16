@@ -1,9 +1,9 @@
-import { hasDatedDelivery, hasDelivery as delivered, failedDelivery } from './email-delivery';
+import { type Receipt, deliveryState, hasDatedDelivery, hasDelivery as delivered, failedDelivery } from './email-delivery';
 import { productMetrics } from './product-metrics';
 import { timingSafeEqual } from 'node:crypto';
 import { readLimitedJson } from './brevo-receiver';
 import { campaignProductKey } from './campaign-preparation';
-import { isFilterKey } from './product-filter';
+import { aggregateProduct, isFilterKey } from './product-filter';
 import { paymentRevenue, netRevenue, recordedPayments, type RevenueRow } from './payment-analytics';
 import type { Contact, PaymentTransaction, TaskAssignee, Task } from './types';
 import { buildActions } from './action-center';
@@ -68,7 +68,7 @@ export type McpActivity = { type: string; channel: string | null; content: strin
 export type McpPaymentRow = RevenueRow & Pick<PaymentTransaction, 'contact_id' | 'product' | 'paid_at'>;
 export type McpFunnelContact = { status: string; prospecting_pool: boolean | null; created_at: string; produto?: string | null; account_status?: string | null; account_activation?: string | null };
 /** Linha do registro único de e-mails sem endereço, assunto ou corpo: só o necessário para contar o funil. */
-export type McpEmailRow = {
+export type McpEmailRow = Receipt & {
   direction: 'outbound' | 'inbound'; category: string; source_key: string; product: string | null; status: string; campaign_id: string | null;
   sent_at: string; bounced_at?: string | null; delivered_at: string | null; opened_at: string | null; clicked_at: string | null; replied_at: string | null;
 };
@@ -308,9 +308,9 @@ export const TOOLS: Tool[] = [
       const owners = Object.fromEntries([...ASSIGNEES, 'sem_responsavel'].map((a) => [a, 0])) as Record<string, number>;
       for (const t of tasks) owners[t.assigned_to ?? 'sem_responsavel'] += 1;
       const byProduct = () => {
-        const groups = new Map<string, McpFunnelContact[]>();
+        const groups = new Map<string | null, McpFunnelContact[]>();
         for (const c of allContacts) {
-          const key = productKey(c.produto) ?? 'sem_produto';
+          const key = productKey(c.produto);
           const group = groups.get(key);
           if (group) group.push(c);
           else groups.set(key, [c]);
@@ -320,7 +320,7 @@ export const TOOLS: Tool[] = [
         let hidden = 0;
         return Object.fromEntries([...groups].sort((a, b) => b[1].length - a[1].length).map(([key, list]) => {
           const open = list.filter((c) => !c.prospecting_pool);
-          return [isFilterKey(key) ? key : `_texto_livre_${++hidden}`, {
+          return [key === null ? 'sem_produto' : aggregateProduct(key) ?? `_texto_livre_${++hidden}`, {
             oportunidades_abertas: open.filter((c) => (FUNNEL as readonly string[]).includes(c.status)).length,
             clientes: open.filter((c) => c.status === 'Cliente').length,
             base_prospeccao: list.length - open.length,
@@ -429,7 +429,7 @@ export const TOOLS: Tool[] = [
         consultado_em: now.toISOString(),
         produto: product, categoria: category, desde: since, dias: days,
         aguardando_entrega: outbound.filter(r => !delivered(r) && !failedDelivery(r) && ['accepted', 'deferred'].includes(r.status)).length,
-        falhas_temporarias: outbound.filter(r => r.status === 'soft_bounced').length,
+        falhas_temporarias: outbound.filter(r => deliveryState(r) === 'temporary').length,
         entregues_sem_resposta: outbound.filter(r => delivered(r) && !replied(r)).length,
         agendados_na_janela: rows.filter(r => r.direction === 'outbound' && r.status === 'scheduled').length,
         ultima_mensagem_em: rows.length ? new Date(rows.reduce((latest, r) => Math.max(latest, Date.parse(r.sent_at)), -Infinity)).toISOString() : null,
@@ -441,8 +441,8 @@ export const TOOLS: Tool[] = [
           return list.length ? [[c, emailFunnel(list)]] : [];
         })),
         por_origem: [...sources].sort((a, b) => b[1].length - a[1].length).slice(0, 15)
-          .map(([source, list]) => ({ origem: source, categoria: list[0].category, produto: productKey(list[0].product), ...emailFunnel(list) })),
-        observacao: 'Agendados e datas futuras não contam como enviados. Aberturas e cliques são sinais. Falha sem recibo posterior prevalece sobre o sinal. As taxas de interação usam só o grupo entregue. Entregues com data exclui inferências de status legado.',
+          .map(([source, list]) => ({ origem: source, categoria: list[0].category, produto: aggregateProduct(list[0].product), ...emailFunnel(list) })),
+        observacao: 'Agendados e datas futuras não contam como enviados. Aberturas e cliques são sinais. Uma devolução temporária precisa de recibo posterior. Falha definitiva prevalece sobre o sinal. As taxas de interação usam só o grupo entregue. Entregues com data exclui inferências de status legado.',
       };
     },
   },

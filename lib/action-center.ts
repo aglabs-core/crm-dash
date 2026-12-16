@@ -1,4 +1,4 @@
-import { hasDelivery, failedDelivery } from './email-delivery';
+import { hasDelivery, failedDelivery, type Receipt } from './email-delivery';
 import type { AccountActivation, Contact, Task } from './types';
 import { accountActivationMeta } from './email-ledger';
 
@@ -11,7 +11,7 @@ export const ACTION_LABELS = {
 export type ActionKind = keyof typeof ACTION_LABELS;
 export type TrialStage = AccountActivation | 'sem_registro';
 export type ActionItem = { trialStage?: TrialStage; id: string; kind: ActionKind; product: string; title: string; detail: string; href: string; at: string | null };
-export type ActionEmail = { id: string; contact_id: string | null; product: string | null; direction: string; category: string; status: string; sent_at: string | null; created_at: string; subject: string | null; source_key?: string; delivered_at?: string | null; bounced_at?: string | null };
+export type ActionEmail = Receipt & { id: string; contact_id: string | null; product: string | null; direction: string; category: string; sent_at: string | null; created_at: string; subject: string | null; source_key?: string };
 
 /** Signals for human review, never a stage change or permission to send. */
 export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionEmail[], now = new Date()): ActionItem[] {

@@ -4,7 +4,7 @@ import ActionsPage from '@/app/(dashboard)/actions/page';
 const source = vi.hoisted(() => ({ fail: false, lifecycle: false, columns: '' }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ data: { user: { id: 'synthetic' } }, error: null }) }, from: (table: string) => {
   let offset = 0;
-  const builder = { select: (columns: string) => { if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number) => { offset = from; return builder; }, eq: () => builder, not: () => builder,
+  const builder = { select: (columns: string) => { if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number) => { offset = from; return builder; }, eq: () => builder, in: () => builder, limit: () => builder, not: () => builder,
     abortSignal: () => builder,
     then: (resolve: (value: unknown) => unknown) => Promise.resolve({ error: source.fail ? { message: 'synthetic' } : null, data: table === 'contacts' && offset === 0 ? [
       { id: 'c', name: 'Contato sintético', produto: 'barberias', status: 'Lead', account_status: source.lifecycle ? 'trial_encerrado' : null, account_activation: source.lifecycle ? 'configurada' : null },

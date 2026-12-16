@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
+import { receiptQuery } from '@/lib/email-delivery';
 import { supabase } from '@/lib/supabase';
 import { ACTION_LABELS, buildActions, type ActionEmail, type ActionItem, type ActionKind, type TrialStage } from '@/lib/action-center';
 import type { Contact, Task } from '@/lib/types';
@@ -11,7 +12,8 @@ import { Button, Select, PageLoader } from '@/components/ui';
 async function readPages<T>(table: string, columns: string, signal: AbortSignal) {
   const rows: T[] = [];
   for (let offset = 0; offset < 5000; offset = rows.length) {
-    let query = supabase.from(table).select(columns).order('created_at', { ascending: false }).order('id').range(offset, offset + 499).abortSignal(signal);
+    const source = table === 'email_messages' ? receiptQuery(supabase, columns) : supabase.from(table).select(columns);
+    let query = source.order('created_at', { ascending: false }).order('id').range(offset, offset + 499).abortSignal(signal);
     if (table === 'tasks') query = query.eq('status', 'pending');
     // Include lifecycle evidence: excluding it makes manual-task gaps look like no contact.
     const { data, error } = await query;

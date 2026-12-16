@@ -51,3 +51,11 @@ test('não esconde resposta anterior quando a tentativa posterior foi devolvida'
   assert.equal(rows.filter(item => item.kind === 'reply').length, 1);
   assert.equal(rows.filter(item => item.trialStage === 'sem_registro').length, 1);
 });
+
+test('devolução posterior ao primeiro recibo não esconde a resposta recebida', () => {
+  const latest = email({ direction: 'outbound', status: 'clicked', sent_at:'2026-10-24T10:01:00Z', delivered_at:'2026-10-24T10:02:00Z',
+    temporary: [{ occurred_at:'2026-10-24T10:04:00Z' }] });
+  const responses = (e:ActionEmail) => buildActions([contact('c')], [], [email({}), e], now).filter((a) => a.kind === 'reply');
+  assert.equal(responses(latest).length, 1);
+  assert.equal(responses({ ...latest, receipt: [{ occurred_at: '2026-10-24T10:05:00Z' }] }).length, 0);
+});
