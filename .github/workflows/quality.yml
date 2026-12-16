@@ -40,17 +40,18 @@ jobs:
       - name: Testar classificação e idempotência do Instagram
         run: python3 scripts/test_instagram_integrity.py
 
-      # Portão de produção: este passo só roda se todos os anteriores passaram.
-      # Passa a valer quando o secret DEPLOY_HOOK_URL existir (gatilho de deploy
-      # do EasyPanel ou deploy hook da Vercel) e o deploy automático por push
-      # estiver desligado na plataforma. Sem o secret, nada muda.
-      - name: Disparar deploy
+      # O destino usa upload de um pacote compilado. Um POST sem o pacote
+      # não transporta esta revisão. O build de CI usa valores de teste.
+      - name: Conferir a versão compilada sem publicar
+        run: node scripts/verify-standalone.mjs "$GITHUB_SHA"
+
+      - name: Registrar a entrega pendente para o operador
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
         run: |
-          if [ -z "$DEPLOY_HOOK_URL" ]; then
-            echo "::notice::DEPLOY_HOOK_URL ausente: o deploy segue pelo automático da plataforma."
-            exit 0
-          fi
-          curl -fsS -X POST "$DEPLOY_HOOK_URL" -o /dev/null
+          echo "::notice::Qualidade aprovada. A publicação do CRM exige upload e conferência de /api/health."
+          {
+            echo '### CRM · Publicação manual por pacote'
+            echo "Revisão testada \`$GITHUB_SHA\`."
+            echo 'O pacote de teste não deve ser publicado. Consulte a seção Publicação do README.'
+            echo 'Confirme no destino que /api/health informa a revisão enviada.'
+          } >> "$GITHUB_STEP_SUMMARY"
