@@ -2,7 +2,8 @@
 
 import { isCustomerDowngrade, CLIENT_TRANSITION_MESSAGE } from '@/lib/contact-transition';
 import { usePipelineContext } from '@/hooks/usePipelineContext';
-import { productLabel } from '@/lib/product-label';
+import { productLabel, productOptionLabel } from '@/lib/product-label';
+import { ProductInterestField } from '@/components/ProductInterestField';
 import { PipelineContext } from '@/components/PipelineContext';
 import { nextTask, byContact } from '@/lib/pipeline-context';
 import { loadContacts } from '@/lib/contact-data';
@@ -313,7 +314,7 @@ function PipelineContent() {
             <option value="__undefined__">Produto a definir</option>
             {products.map((p) => (
               <option key={p} value={p}>
-                {productLabel(p)}
+                {productOptionLabel(p)}
               </option>
             ))}
           </Select>
@@ -520,13 +521,14 @@ function PipelineContent() {
               <Input id="email" type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
             </Field>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Empresa" htmlFor="company">
               <Input id="company" value={formData.company} onChange={(e) => setFormData({ ...formData, company: e.target.value })} />
             </Field>
-            <Field label="Produto de interesse" htmlFor="produto">
-              <Input id="produto" value={formData.produto} onChange={(e) => setFormData({ ...formData, produto: e.target.value })} placeholder="Deixe vazio se ainda não foi identificado" />
-            </Field>
+            <ProductInterestField
+              value={formData.produto}
+              onChange={(produto) => setFormData({ ...formData, produto })}
+            />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Valor (R$)" htmlFor="amount">

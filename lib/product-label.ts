@@ -18,5 +18,13 @@ const labels: Record<string, string> = {
 };
 
 export function productLabel(product: string): string {
-  return labels[product.trim().toLowerCase()] ?? product;
+  const key = product.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : product;
+}
+
+// Chaves históricas podem ter a mesma apresentação, mas o filtro da tela
+// compara o valor literal. Preservar a diferença sem escolher uma delas.
+export function productOptionLabel(product: string) {
+  const label = productLabel(product);
+  return label === product ? label : label + ' (' + product + ')';
 }

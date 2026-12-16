@@ -1,15 +1,25 @@
 import type { PaymentTransaction } from './types';
 import { businessMonth } from './financial-calendar';
 
+export type RevenueRow = Pick<PaymentTransaction, 'currency' | 'status' | 'net_amount'>;
+
 // Revenue is the net value of recorded payments. Chargebacks and canceled
 // payments are excluded even if their original amount remains on the row.
-export function paymentRevenue(payments: PaymentTransaction[]): number {
+export function paymentRevenue(payments: readonly RevenueRow[]): number {
   return payments.reduce((sum, payment) => sum + Math.round(netRevenue(payment) * 100), 0) / 100;
 }
 
-export function netRevenue(payment: PaymentTransaction): number {
+export function netRevenue(payment: RevenueRow): number {
   if (payment.currency !== 'BRL' || payment.status === 'refunded' || payment.status === 'canceled' || payment.status === 'chargeback') return 0;
   return Number(payment.net_amount) || 0;
+}
+
+// O acumulado inclui registros sem data. Não inventar o mês nem antecipar caixa futuro.
+export function recordedPayments<T extends RevenueRow & { paid_at: string | null }>(rows: readonly T[], now: Date) {
+  const cutoff = now.getTime();
+  const included = rows.filter(row => !row.paid_at || Date.parse(row.paid_at) <= cutoff);
+  const undated = included.filter(row => !row.paid_at && netRevenue(row) > 0);
+  return { included, undatedCount: undated.length, undatedAmount: paymentRevenue(undated) };
 }
 
 export function paymentsByPeriod(payments: PaymentTransaction[], days: number | null): PaymentTransaction[] {
