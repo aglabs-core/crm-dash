@@ -81,3 +81,25 @@ cadastros, dumps ou payloads em logs/issues.
 | `npm run build` | Build de produção (com type-check) |
 | `npm run start` | Servir o build de produção         |
 | `npm run lint`  | ESLint                             |
+
+## Publicação
+
+O serviço recebe um pacote por upload. A verificação do GitHub não publica o painel.
+Ela inicia o servidor compilado em loopback, sem credenciais, e exige que o recibo de
+`/api/health` corresponda ao commit testado. Esse build usa valores de teste e não
+serve para produção. Uma chamada HTTP sem o arquivo não atualiza o código.
+
+1. Selecione uma revisão da `main` com os testes aprovados. Confirme a revisão em uso,
+   a compatibilidade das integrações e o histórico do banco. Não reaplique migrações.
+2. Guarde o pacote anterior para reversão. Em ambiente Linux compatível com o destino,
+   use Node 22, a trava de dependências e uma cópia limpa. Compile com o SHA completo
+   em `GITHUB_SHA` e apenas os dois valores públicos do cliente documentados no projeto.
+   Credenciais de servidor permanecem no destino, fora do pacote e dos registros.
+3. Execute `node scripts/verify-standalone.mjs "$GITHUB_SHA"`. Inclua o conteúdo
+   de `.next/standalone`, `.next/static` e `public` com seus caminhos de execução.
+   Confira o pacote extraído, a versão e os recursos da interface antes do upload.
+4. Confirme que a versão em uso e a ponta da `main` continuam as esperadas. Envie
+   o pacote pelo painel autorizado. O upload pode iniciar a publicação sozinho.
+   Acompanhe o serviço antes de tentar outra operação.
+5. Confira o SHA em `/api/health` no serviço e no domínio, o login e os recursos
+   carregados. Em caso de regressão, restaure o pacote anterior e verifique a volta.
