@@ -1,6 +1,8 @@
+import { receiptQuery } from './email-delivery';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { CrmStore, McpContact, McpEmailRow, McpFeedback, McpTask } from './mcp-server';
-import type { Contact, PaymentTransaction } from './types';
+import type { CrmStore, McpContact, McpPaymentRow, McpEmailRow, McpFeedback, McpTask } from './mcp-server';
+import type { Contact } from './types';
+import type { RevenueRow } from './payment-analytics';
 import { readAllPages } from './pagination';
 
 // Implementação do CrmStore com a chave service_role.
@@ -37,7 +39,7 @@ const typedOne = <T>(query: unknown) => query as One<T>;
 type FunnelRow = { status: string; prospecting_pool: boolean | null; created_at: string; produto: string | null; account_status: string | null; account_activation?: string | null };
 type ActionRow = Pick<Contact, 'id' | 'status' | 'produto' | 'prospecting_pool' | 'account_status' | 'account_updated_at' | 'account_activation' | 'updated_at'>;
 const TASK_COLUMNS = 'id,title,description,due_date,priority,status,assigned_to,contact_id,created_at,contacts(name,produto)';
-const EMAIL_COLUMNS = 'direction,category,source_key,product,status,campaign_id,sent_at,delivered_at,opened_at,clicked_at,replied_at';
+const EMAIL_COLUMNS = 'direction,category,source_key,product,status,campaign_id,sent_at,delivered_at,opened_at,clicked_at,replied_at,bounced_at';
 
 type ContactRow = Omit<McpContact, 'has_email' | 'has_whatsapp'> & { email: string | null; whatsapp: string | null; phone: string | null };
 type TaskContact = { name: string | null; produto: string | null };
@@ -85,8 +87,8 @@ export function supabaseCrmStore(): CrmStore | null {
       return withActivation((extra) => paged<FunnelRow>((from, to) => typedPage<FunnelRow>(client.from('contacts').select('status,prospecting_pool,created_at,produto,account_status' + extra).order('id').range(from, to))));
     },
     async paymentsSince(iso) {
-      return paged<PaymentTransaction>((from, to) => {
-        const query = client.from('payment_transactions').select('*');
+      return paged<McpPaymentRow>((from, to) => {
+        const query = client.from('payment_transactions').select('currency,status,net_amount,contact_id,product,paid_at');
         return (iso ? query.gte('paid_at', iso) : query).order('id').range(from, to);
       });
     },
@@ -115,7 +117,7 @@ export function supabaseCrmStore(): CrmStore | null {
         .order('created_at', { ascending: false }).limit(limit)) ?? [];
     },
     async contactPayments(id) {
-      return paged<PaymentTransaction>((from, to) => client.from('payment_transactions').select('*').eq('contact_id', id).order('id').range(from, to));
+      return paged<RevenueRow>((from, to) => client.from('payment_transactions').select('currency,status,net_amount').eq('contact_id', id).order('id').range(from, to));
     },
     async task(id) {
       const row = check(await client.from('tasks').select(TASK_COLUMNS).eq('id', id).maybeSingle()) as TaskRow | null;
@@ -134,7 +136,9 @@ export function supabaseCrmStore(): CrmStore | null {
       check(await client.from('activities').insert([{ user_id: uid, ...row }]));
     },
     async emailMessagesSince(iso) {
-      return paged<McpEmailRow>((from, to) => client.from('email_messages').select(EMAIL_COLUMNS).gte('sent_at', iso).order('id').range(from, to));
+      return paged<McpEmailRow>((from, to) => typedPage<McpEmailRow>(
+        receiptQuery(client, EMAIL_COLUMNS).gte('sent_at', iso).order('id').range(from, to)
+      ));
     },
     async feedback({ product, status, limit }) {
       let query = client.from('product_feedback')
