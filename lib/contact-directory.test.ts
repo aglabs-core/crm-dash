@@ -24,13 +24,13 @@ test('contact page filters at the server, asks for only 50 and keeps global coun
   assert.equal(p.get('product_key'), 'eq.barberias'); assert.equal(p.get('origin'), 'eq.cadastro');
   assert.equal(p.get('prospecting_pool'), 'eq.false'); assert.match(p.get('status')!, /Lead,Contatado,Atendimento,Proposta,Pagamento/);
 });
-test('quoted search cannot add filter operators and also searches normalized phone', async () => {
+test('quoted search preserves the literal operand and the outreach filter', async () => {
   const { client, urls } = fixture();
   await loadContactPage({ ...filters, search: '"),status.eq.Cliente,(5511', situation: 'prospeccao', outreach: 'blocked' }, 0, signal(), client);
   const p = urls[0].searchParams;
   assert.equal(p.get('prospecting_pool'), 'eq.true'); assert.equal(p.get('outreach_status'), 'eq.blocked');
   assert.match(p.get('or')!, /name\.ilike\."%\\"\),status.eq.Cliente,\(5511%"/);
-  assert.match(p.get('or')!, /whatsapp_digits.like.%5511%/);
+  assert.ok(!p.get('or')!.includes('whatsapp_digits.like'));
 });
 test('rollups read beyond a short server page without fetching personal records', async () => {
   const { client, urls } = fixture([{ produto: 'barberias', total: 100 }]);
@@ -38,4 +38,32 @@ test('rollups read beyond a short server page without fetching personal records'
   assert.equal(result.length, 1); assert.equal(urls.length, 2);
   assert.equal(urls[1].searchParams.get('offset'), '1');
   assert.equal(urls[0].pathname, '/rest/v1/contact_workspace_summary');
+});
+
+
+test('qualification search combines name and company while retaining server pagination', async () => {
+  const { client, urls } = fixture();
+  await loadContactPage({ ...filters, search: '  Ana   Aurora  ', situation: 'base' }, 0, signal(), client);
+  const p = urls[0].searchParams;
+  const fields = ['name', 'company', 'email', 'phone', 'whatsapp', 'instagram'];
+  const expected = ['Ana', 'Aurora'].map(term => `or(${fields.map(field => `${field}.ilike."%${term}%"`).join(',')})`);
+  assert.equal(p.get('or'), `(and(${expected.join(',')}))`);
+  assert.equal(p.get('status'), 'eq.Contato');
+  assert.equal(p.get('limit'), '50');
+});
+
+test('a formatted phone is searched as a whole number rather than independent fragments', async () => {
+  const { client, urls } = fixture();
+  await loadContactPage({ ...filters, search: '+55 (11) 91234-5678' }, 0, signal(), client);
+  const expression = urls[0].searchParams.get('or')!;
+  assert.ok(expression.includes('phone_digits.like.%5511912345678%'));
+  assert.ok(!expression.includes('and('));
+});
+
+test('a company name containing digits does not match unrelated phone numbers', async () => {
+  const { client, urls } = fixture();
+  await loadContactPage({ ...filters, search: 'Studio 2' }, 0, signal(), client);
+  const expression = urls[0].searchParams.get('or')!;
+  assert.ok(expression.includes('company.ilike."%2%"'));
+  assert.ok(!expression.includes('_digits.like'));
 });
