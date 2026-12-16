@@ -20,14 +20,23 @@ export async function loadContactPage(filters: ContactFilters, page: number, sig
       query = query.eq('prospecting_pool', true);
       if (filters.outreach !== 'Todos') query = query.eq('outreach_status', filters.outreach);
   }
-  // Quote the PostgREST operand, escape LIKE wildcards and forbid filter syntax injection.
-  const term = filters.search.trim().slice(0, 160).replace(/[\\%_*]/g, '\\$&').replace(/"/g, '\\"');
-  if (term) {
+  const search = filters.search.trim().slice(0, 160);
+  if (search) {
+    // A pasted phone remains one operand, including its formatting. Text searches
+    // require every word, but each word may occur in a different contact field.
+    const phoneSearch = /^[+\d\s().-]+$/.test(search) && /\d/.test(search);
+    const terms = phoneSearch ? [search] : search.split(/\s+/);
     const fields = ['name', 'company', 'email', 'phone', 'whatsapp', 'instagram'];
-    const clauses = fields.map((field) => `${field}.ilike."%${term}%"`);
-    const digits = filters.search.replace(/\D/g, '');
-    if (digits) clauses.push(`phone_digits.like.%${digits}%`, `whatsapp_digits.like.%${digits}%`);
-    query = query.or(clauses.join(','));
+    const groups = terms.map((word) => {
+      const term = word.replace(/[\\%_*]/g, '\\$&').replace(/"/g, '\\"');
+      const clauses = fields.map((field) => `${field}.ilike."%${term}%"`);
+      if (phoneSearch) {
+        const digits = search.replace(/\D/g, '');
+        clauses.push(`phone_digits.like.%${digits}%`, `whatsapp_digits.like.%${digits}%`);
+      }
+      return clauses.join(',');
+    });
+    query = query.or(groups.length === 1 ? groups[0] : `and(${groups.map((group) => `or(${group})`).join(',')})`);
   }
   const offset = Math.max(0, page) * CONTACT_PAGE_SIZE;
   const { data, count, error } = await query.order('created_at', { ascending: false }).order('id')
