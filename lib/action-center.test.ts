@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildActions, type ActionEmail } from './action-center';
+import { actionCoverage, buildActions, type ActionEmail } from './action-center';
 import type { Contact, Task } from './types';
 const contact = (id: string, extra: Partial<Contact> = {}): Contact => ({ id, name: 'Teste sintético', status: 'Lead', produto: 'barberias', ...extra });
 const task = (extra: Partial<Task>): Task => ({ id: 't', title: 'Revisar', status: 'pending', due_date: '2026-10-24', contact_id: 'c', ...extra } as Task);
@@ -58,4 +58,36 @@ test('devolução posterior ao primeiro recibo não esconde a resposta recebida'
   const responses = (e:ActionEmail) => buildActions([contact('c')], [], [email({}), e], now).filter((a) => a.kind === 'reply');
   assert.equal(responses(latest).length, 1);
   assert.equal(responses({ ...latest, receipt: [{ occurred_at: '2026-10-24T10:05:00Z' }] }).length, 0);
+});
+
+test('an ended trial and a missing task remain separate actions for one record, even across pages', () => {
+  const rows = Array.from({ length: 29 }, (_, i) => contact(String(i), {
+    account_status: i < 27 ? 'trial_encerrado' : 'ativo',
+  }));
+  const actions = buildActions(rows, [], [], now);
+  const summary = actionCoverage(actions);
+  assert.equal(actions.length, 56);
+  assert.equal(summary.byContact.size, 29);
+  assert.equal(summary.multiple, 27);
+  assert.equal(summary.unlinked, 0);
+  assert.equal(actionCoverage(actions.filter(a => a.kind === 'trial')).multiple, 0);
+  assert.equal(summary.byContact.get('28'), 1);
+});
+test('a third action on the same record does not increase the number of overlapping records', () => {
+  const actions = buildActions([contact('c', { account_status: 'trial_encerrado' })], [task({})], [email({})], now);
+  const summary = actionCoverage(actions);
+  assert.equal(summary.multiple, 1);
+  assert.equal(summary.byContact.get('c'), 3);
+  assert.equal(summary.unlinked, 0);
+});
+test('unlinked tasks and namesakes are not merged', () => {
+  const actions = buildActions([contact('a'), contact('b')], [
+    task({ id: 'i', contact_id: null }), task({ id: 'j', contact_id: null }),
+  ], [], now);
+  const summary = actionCoverage(actions);
+  assert.equal(actions.length, 4);
+  assert.equal(summary.unlinked, 2);
+  assert.equal(summary.byContact.size, 2);
+  assert.equal(summary.multiple, 0);
+  assert.equal(actionCoverage([]).byContact.size, 0);
 });

@@ -34,6 +34,7 @@ it('a failed refresh hides prior counts instead of showing a false zero', async 
   fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
   await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
   expect(screen.queryByText('Contato sintético')).toBeNull();
+  expect(screen.queryByText(/fichas distintas/)).toBeNull();
   expect(screen.queryByRole('button', { name: /Sem tarefa manual/ })).toBeNull();
 });
 
@@ -52,4 +53,19 @@ it('filtra o teste pela etapa registrada sem contar a ação manual duas vezes',
   expect(screen.queryByRole('combobox', { name: 'Etapa de uso' })).toBeNull();
   expect(screen.getByText('Outro sintético')).toBeTruthy();
   expect(source.columns.split(',')).toContain('bounced_at');
+});
+
+it('conta fichas distintas dentro do filtro sem esconder ações ou juntar pessoas pelo nome', async () => {
+  source.lifecycle = true;
+  render(<ActionsPage />);
+  expect(await screen.findByText('No filtro atual · 2 fichas distintas · 1 com mais de uma ação')).toBeTruthy();
+  expect(screen.getAllByText('2 ações nesta ficha no filtro')).toHaveLength(2);
+  expect(screen.getAllByRole('link', { name: /Contato sintético/ })).toHaveLength(2);
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'barberias' } });
+  expect(screen.getByText('No filtro atual · 1 ficha distinta · 1 com mais de uma ação')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Testes encerrados/ }));
+  expect(screen.getByText('No filtro atual · 1 ficha distinta')).toBeTruthy();
+  expect(screen.queryByText(/ações nesta ficha/)).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Etapa de uso' }), { target: { value: 'cadastrada' } });
+  expect(screen.queryByText(/ficha distinta/)).toBeNull();
 });

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { receiptQuery } from '@/lib/email-delivery';
 import { supabase } from '@/lib/supabase';
-import { ACTION_LABELS, buildActions, type ActionEmail, type ActionItem, type ActionKind, type TrialStage } from '@/lib/action-center';
+import { ACTION_LABELS, actionCoverage, buildActions, type ActionEmail, type ActionItem, type ActionKind, type TrialStage } from '@/lib/action-center';
 import type { Contact, Task } from '@/lib/types';
 import { productLabel } from '@/lib/product-label';
 import { Button, Select, PageLoader } from '@/components/ui';
@@ -69,6 +69,7 @@ export default function ActionsPage() {
   const scoped = items.filter((item) => product === 'all' || item.product === product);
   const visible = scoped.filter((item) => (kind === 'all' || item.kind === kind)
     && (kind !== 'trial' || stage === 'all' || stage === item.trialStage));
+  const { byContact, multiple, unlinked } = actionCoverage(visible);
   return <div className="mx-auto max-w-6xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Central de ações</h1><p className="mt-1 text-sm text-muted">O próximo passo de cada produto, com acesso ao histórico do contato.</p></div><Button variant="secondary" size="sm" disabled={loading} onClick={() => { setLoading(true); setError(false); setVersion((v) => v + 1); }}><RefreshCw className="h-3.5 w-3.5" /> Atualizar</Button></header>
     {loading ? <PageLoader /> : error ? <div role="alert" className="rounded-xl border border-border p-5 text-sm">Não foi possível consultar todas as fontes. Atualize para tentar novamente ou <Link href="/login" className="text-brand underline">entre no CRM</Link> se sua sessão expirou.</div> : <>
@@ -92,8 +93,19 @@ export default function ActionsPage() {
           Confira o histórico, os e-mails do ciclo e as restrições de contato. Esta lista não autoriza envio.
         </p>
       </section>}
-      <div className="overflow-hidden rounded-xl border border-border bg-surface"><div className="border-b border-border px-4 py-3 text-sm font-medium">{kind === 'all' ? 'Todas as ações' : ACTION_LABELS[kind]} <span className="text-muted">· {visible.length}</span></div>
-        {!visible.length ? <p className="p-5 text-sm text-muted">Nenhuma ação encontrada com estes filtros.</p> : <ul className="divide-y divide-border">{visible.slice(page * 25, page * 25 + 25).map((item) => <li key={item.id}><Link href={item.href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-surface-2"><div className="min-w-0 flex-1"><div className="mb-1 flex flex-wrap gap-x-2 text-xs text-muted"><span className="text-brand">{productLabel(item.product)}</span><span>{ACTION_LABELS[item.kind]}</span></div><p className="truncate text-sm font-medium">{item.title}</p><p className="mt-0.5 break-words text-xs text-muted">{item.detail}</p></div><ArrowUpRight className="h-4 w-4 shrink-0 text-muted" /></Link></li>)}</ul>}
+      <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        <div className="border-b border-border px-4 py-3 text-sm font-medium">
+          {kind === 'all' ? 'Todas as ações' : ACTION_LABELS[kind]} <span className="text-muted">· {visible.length}</span>
+          {visible.length > 0 && <p className="mt-1 text-xs font-normal leading-relaxed text-muted" aria-live="polite">
+            {limited ? 'Recorte parcial' : 'No filtro atual'} · {byContact.size} {byContact.size === 1 ? 'ficha distinta' : 'fichas distintas'}
+            {multiple > 0 && <> · {multiple} com mais de uma ação</>}
+            {unlinked > 0 && <> · {unlinked} {unlinked === 1 ? 'ação sem ficha' : 'ações sem ficha'}</>}
+          </p>}
+        </div>
+        {!visible.length ? <p className="p-5 text-sm text-muted">Nenhuma ação encontrada com estes filtros.</p> : <ul className="divide-y divide-border">{visible.slice(page * 25, page * 25 + 25).map((item) => <li key={item.id}><Link href={item.href} className="flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-surface-2"><div className="min-w-0 flex-1"><div className="mb-1 flex flex-wrap gap-x-2 text-xs text-muted"><span className="text-brand">{productLabel(item.product)}</span><span>{ACTION_LABELS[item.kind]}</span>
+          {item.contactId && (byContact.get(item.contactId) ?? 0) > 1 &&
+            <span className="text-muted">{byContact.get(item.contactId)} ações nesta ficha no filtro</span>}
+        </div><p className="truncate text-sm font-medium">{item.title}</p><p className="mt-0.5 break-words text-xs text-muted">{item.detail}</p></div><ArrowUpRight className="h-4 w-4 shrink-0 text-muted" /></Link></li>)}</ul>}
         {visible.length > 25 && <div className="flex items-center justify-between border-t border-border px-4 py-3"><Button size="sm" variant="ghost" disabled={!page} onClick={() => setPage((p) => p - 1)}>Anterior</Button><span className="text-xs text-muted">Página {page + 1} de {Math.ceil(visible.length / 25)}</span><Button size="sm" variant="ghost" disabled={(page + 1) * 25 >= visible.length} onClick={() => setPage((p) => p + 1)}>Próxima</Button></div>}
       </div><p className="text-xs leading-relaxed text-muted">Uma pessoa pode ter mais de uma ação. Respostas indicam a última mensagem de e-mail consultada, sem envio posterior fora das categorias automação e transacional; confira também os outros canais no histórico. Teste encerrado não significa pagamento pendente. Sem tarefa manual não significa ausência de e-mails nem autoriza nova abordagem. Entrega histórica não comprova automação futura agendada.</p>
     </>}
