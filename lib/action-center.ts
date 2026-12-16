@@ -36,10 +36,10 @@ export async function readActionPages<T extends { id: string }>(
       const overlap = rows.length ? 1 : 0;
       if (overlap && page[0]?.id !== rows[rows.length - 1].id) break;
       if (page.length === overlap) {
-        // A source capped at one row would always repeat the first row
-        // without showing a possible second one. Do not report an absence.
-        if (rows.length === 1) {
-          const probe = await fetchWindow(1, 1);
+        // A one-row cap may kick in on any request. A repeated boundary
+        // alone cannot prove that there is no next row.
+        if (overlap) {
+          const probe = await fetchWindow(rows.length, rows.length);
           if (!Array.isArray(probe) || probe.length) break;
         }
         return { rows, limited: false };

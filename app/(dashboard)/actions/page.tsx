@@ -75,6 +75,7 @@ export default function ActionsPage() {
     const label = productLabel(key);
     labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   }
+  const ambiguousProduct = product !== 'all' && (labelCounts.get(productLabel(product)) ?? 0) > 1;
   const scoped = items.filter((item) => product === 'all' || item.product === product);
   const visible = scoped.filter((item) => (kind === 'all' || item.kind === kind)
     && (kind !== 'trial' || stage === 'all' || stage === item.trialStage));
@@ -85,7 +86,21 @@ export default function ActionsPage() {
       {error === 'shift' ? 'A lista mudou ou a leitura veio incompleta nas duas tentativas. Atualize para conferir a fila.' : <>Não foi possível consultar todas as fontes. Atualize para tentar novamente ou <Link href="/login" className="text-brand underline">entre no CRM</Link> se sua sessão expirou.</>}
     </div> : <>
       {limited && <p role="status" className="text-sm text-muted">Visão parcial: até 5.000 registros recentes por fonte. A indicação de próximo passo fica oculta quando a consulta de tarefas está incompleta.</p>}
-      <div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-sm">Produto <Select value={product} onChange={(e) => { setProduct(e.target.value); setStage('all'); setPage(0); }}><option value="all">Todos os produtos</option>{products.map((p) => <option key={p} value={p}>{(labelCounts.get(productLabel(p)) ?? 0) > 1 ? productOptionLabel(p) : productLabel(p)}</option>)}</Select></label><span className="text-xs text-muted">{checkedAt && `Consultado às ${checkedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`}</span></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 max-w-full">
+          <label className="flex items-center gap-2 text-sm">Produto
+            <Select className="min-w-0" value={product} aria-describedby={ambiguousProduct ? 'action-product-selection' : undefined}
+              onChange={(e) => { setProduct(e.target.value); setStage('all'); setPage(0); }}>
+              <option value="all">Todos os produtos</option>
+              {products.map((p) => <option key={p} value={p}>{(labelCounts.get(productLabel(p)) ?? 0) > 1 ? productOptionLabel(p) : productLabel(p)}</option>)}
+            </Select>
+          </label>
+          {ambiguousProduct && <p id="action-product-selection" className="mt-1 text-xs text-muted [overflow-wrap:anywhere]">
+            Produto selecionado · {productOptionLabel(product)}
+          </p>}
+        </div>
+        <span className="text-xs text-muted">{checkedAt && `Consultado às ${checkedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`}</span>
+      </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(ACTION_LABELS).map(([key, label]) => <button key={key} disabled={key === 'next_step' && !tasksComplete} aria-pressed={kind === key} onClick={() => { setKind(kind === key ? 'all' : key as ActionKind); setStage('all'); setPage(0); }} className={`rounded-xl border p-3 text-left disabled:opacity-50 ${kind === key ? 'border-brand bg-brand/10' : 'border-border bg-surface hover:bg-surface-2'}`}><span className="block text-xs text-muted">{label}</span><span className="mt-1 block text-xl font-semibold tabular-nums">{key === 'next_step' && !tasksComplete ? '—' : scoped.filter((item) => item.kind === key).length}</span></button>)}</div>
       {kind === 'trial' && <section aria-label="Revisar testes" className="space-y-2 rounded-xl border border-border p-4">
         <label className="flex flex-wrap items-center gap-2 text-sm">Etapa de uso

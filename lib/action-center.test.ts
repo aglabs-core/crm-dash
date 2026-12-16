@@ -191,3 +191,48 @@ test('two inbound subjects at the exact same time display the same one in either
   assert.deepEqual(action(received),action(received.slice().reverse()));
   assert.equal(action(received).length,1);
 });
+
+test('a one-row cap after any full page must not hide the next task', async () => {
+  for (const cap of [2, 3, 7, 50, 100, 250, 500]) {
+    for (const end of [cap, 2 * cap - 1]) {
+      const data = synthetic(end + 1);
+      let probes = 0;
+      await assert.rejects(readActionPages(async (from, to) => {
+        if (from === end && to === end) probes++;
+        return data.slice(from, Math.min(to + 1, from + (from >= end - 1 ? 1 : cap)));
+      }), /changed during pagination/);
+      assert.equal(probes, 2);
+    }
+  }
+});
+
+test('one transient cap recovers all rows and does not invent a missing manual task', async () => {
+  const tasks = Array.from({ length: 501 }, (_, n) => task({
+    id: 'task' + n, contact_id: n === 500 ? 'c' : null, due_date: null,
+  }));
+  let starts = 0;
+  const result = await readActionPages(async (from, to) => {
+    if (from === 0) starts++;
+    return tasks.slice(from, from === 499 && starts === 1 ? from + 1 : to + 1);
+  });
+  assert.equal(starts, 2);
+  assert.deepEqual(result.rows, tasks);
+  assert.equal(result.limited, false);
+  assert.deepEqual(buildActions([contact('c')], result.rows, [], now), []);
+});
+
+test('an end probe propagates a failure and a real empty source costs one request', async () => {
+  const full = synthetic(500);
+  let probes = 0;
+  await assert.rejects(readActionPages(async (from, to) => {
+    if (from === 500 && to === 500) {
+      probes++;
+      throw new Error('probe failed');
+    }
+    return full.slice(from, to + 1);
+  }), /probe failed/);
+  assert.equal(probes, 1);
+  let calls = 0;
+  assert.deepEqual(await readActionPages(async () => { calls++; return []; }), {rows: [], limited: false});
+  assert.equal(calls, 1);
+});
