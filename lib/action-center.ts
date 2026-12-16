@@ -35,7 +35,15 @@ export async function readActionPages<T extends { id: string }>(
       if (!Array.isArray(page) || page.length > to - from + 1) throw new Error('invalid action page');
       const overlap = rows.length ? 1 : 0;
       if (overlap && page[0]?.id !== rows[rows.length - 1].id) break;
-      if (page.length === overlap) return { rows, limited: false };
+      if (page.length === overlap) {
+        // A source capped at one row would always repeat the first row
+        // without showing a possible second one. Do not report an absence.
+        if (rows.length === 1) {
+          const probe = await fetchWindow(1, 1);
+          if (!Array.isArray(probe) || probe.length) break;
+        }
+        return { rows, limited: false };
+      }
       let shifted = false;
       for (const row of page.slice(overlap)) {
         if (typeof row?.id !== 'string' || !row.id || ids.has(row.id)) {
@@ -111,7 +119,11 @@ export function buildActions(contacts: Contact[], tasks: Task[], emails: ActionE
     if (!Number.isFinite(timestamp) || timestamp > now.getTime() * 1000) continue;
     const prior = previous && instant(previous.sent_at || previous.created_at);
     // Tied instants cannot prove a reply came later. Keep the item for human review.
-    if (prior === undefined || timestamp > prior || (timestamp === prior && email.direction === 'inbound')) latest.set(key, email);
+    const tiedInbound = timestamp === prior && email.direction === 'inbound';
+    if (prior === undefined || timestamp > prior ||
+        (tiedInbound && previous && (previous.direction !== 'inbound' || email.id < previous.id))) {
+      latest.set(key, email);
+    }
   }
   for (const email of latest.values()) {
     if (email.direction !== 'inbound') continue;

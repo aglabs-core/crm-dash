@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ActionsPage from '@/app/(dashboard)/actions/page';
-const source = vi.hoisted(() => ({ fail: false, lifecycle: false, columns: '', moved: false, partial: false, drift: false, legacy: false, reads: 0 }));
+const source = vi.hoisted(() => ({ fail: false, lifecycle: false, columns: '', moved: false, partial: false, drift: false, tiny: false, alias: false, legacy: false, reads: 0 }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ data: { user: { id: 'synthetic' } }, error: null }) }, from: (table: string) => {
   let offset = 0, end = 499, fields = '';
   const builder = { select: (columns: string) => { fields = columns; if (table === 'email_messages') source.columns = columns; return builder; }, order: () => builder, range: (from: number, to: number) => { offset = from; end = to; return builder; }, eq: () => builder, in: () => builder, limit: () => builder, not: () => builder,
@@ -12,11 +12,13 @@ vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ d
         { code: '42703', message: 'unknown column account_activation' } : null;
       const data = table === 'contacts' ? [
       { id: 'c', name: 'Contato sintético', produto: 'barberias', status: 'Lead', account_status: source.lifecycle ? 'trial_encerrado' : null, account_activation: source.lifecycle ? 'configurada' : null },
-      { id: 'm', name: 'Outro sintético', produto: 'mecard', status: 'Proposta' },
+      { id: 'm', name: 'Outro sintético', produto: source.alias ? 'barberpro' : 'mecard', status: 'Proposta' },
     ].slice(source.moved ? 1 : 0) :
-      table === 'tasks' && source.partial ? Array.from({length: 5000}, (_, n) => ({id: 't' + n, title: 'Pendente', status:'pending', due_date: null, contact_id: null})) :
+      table === 'tasks' && source.tiny ? [
+        {id:'t1', status:'pending', contact_id:null}, {id:'t2', status:'pending', contact_id:'c'},
+      ] : table === 'tasks' && source.partial ? Array.from({length: 5000}, (_, n) => ({id: 't' + n, title: 'Pendente', status:'pending', due_date: null, contact_id: null})) :
       table === 'email_messages' && source.lifecycle ? [{ id: 'e', contact_id: 'c', product: 'barberias', direction: 'outbound', category: 'automacao', status: 'delivered', source_key: source.columns.includes('source_key') ? 'barberias.trial.recuperacao' : undefined, sent_at: '2020-01-01T00:00:00Z' }] : [];
-      const page = data.slice(offset, end + 1);
+      const page = data.slice(offset, source.tiny && table === 'tasks' ? offset + 1 : end + 1);
       if (source.drift && table === 'contacts' && offset > 0) page.splice(0);
       return Promise.resolve({ error, data: page }).then(resolve);
     } };
@@ -24,7 +26,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ d
 } } }));
 afterEach(() => {
   cleanup();
-  Object.assign(source, { fail:false, lifecycle:false, moved:false, partial:false, drift:false, legacy:false, reads:0, columns:'' });
+  Object.assign(source, { fail:false, lifecycle:false, moved:false, partial:false, drift:false, tiny:false, alias:false, legacy:false, reads:0, columns:'' });
 });
 it('includes delivered lifecycle evidence in the real action consumer', async () => {
   source.lifecycle = true;
@@ -126,4 +128,22 @@ it('solta o filtro se o produto sumir e libera todos os motivos se a consulta de
   expect(await screen.findByText('Recorte parcial · 1 ficha distinta')).toBeTruthy();
   expect(screen.getByText('Contato sintético')).toBeTruthy();
   expect((screen.getByRole('button', {name: /Sem tarefa manual/}) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('não infere ausência de tarefas se o servidor devolver uma linha por consulta', async () => {
+  source.tiny = true;
+  source.lifecycle = true;
+  render(<ActionsPage />);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/leitura veio incompleta/);
+  expect(screen.queryByText(/fichas distintas/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /Sem tarefa manual/ })).toBeNull();
+});
+it('diferencia dois nomes iguais de produto e mantém a filtragem pela chave literal', async () => {
+  source.alias = true;
+  render(<ActionsPage />);
+  expect(await screen.findByRole('option', { name: 'Barberias (barberias)' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Barberias (barberpro)' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('combobox'), {target: {value:'barberpro'}});
+  expect(screen.getByText('Outro sintético')).toBeTruthy();
+  expect(screen.queryByText('Contato sintético')).toBeNull();
 });

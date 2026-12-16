@@ -173,3 +173,21 @@ test('microseconds decide whether an inbound message still needs review, never a
     }
   }
 });
+
+test('a single row is verified but a real one-row cap never proves the absence of more data', async () => {
+  const one = synthetic(1), two = synthetic(2);
+  const single = await readActionPages(async (from, to) => one.slice(from, to+1));
+  assert.deepEqual(single.rows, one);
+  const positions: number[] = [];
+  await assert.rejects(readActionPages(async (from) => {
+    positions.push(from);
+    return two.slice(from, from + 1);
+  }), /changed during pagination/);
+  assert.deepEqual(positions,[0,0,1,0,0,1]);
+});
+test('two inbound subjects at the exact same time display the same one in either order', () => {
+  const received = [email({id:'b', subject:'B'}),email({id:'a',subject:'A'})];
+  const action = (data: ActionEmail[]) => buildActions([contact('c')],[],data,now).filter(a=>a.kind==='reply');
+  assert.deepEqual(action(received),action(received.slice().reverse()));
+  assert.equal(action(received).length,1);
+});
