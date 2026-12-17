@@ -103,3 +103,33 @@ serve para produção. Uma chamada HTTP sem o arquivo não atualiza o código.
    Acompanhe o serviço antes de tentar outra operação.
 5. Confira o SHA em `/api/health` no serviço e no domínio, o login e os recursos
    carregados. Em caso de regressão, restaure o pacote anterior e verifique a volta.
+
+### Conferência antes do envio
+
+Antes do passo 4, compare o candidato com o servidor em uso. Em um terminal
+autorizado, salve o inventário fora da pasta do projeto. O exemplo usa Docker,
+com um único contêiner ativo na variável `CONTAINER`. Execute na máquina que tem
+acesso ao serviço. O código lê somente a lista de rotas e o recibo local.
+O arquivo contém a revisão e as assinaturas dos caminhos, sem dados de clientes.
+
+```sh
+umask 077
+receipt=$(mktemp)
+docker exec -i -w /app "$CONTAINER" node --input-type=module - snapshot \
+  < scripts/preflight-release.mjs > "$receipt"
+```
+
+Confira separadamente o campo `commit` em `/api/health` no domínio público
+e use esse valor completo em `ACTIVE_COMMIT`. No checkout limpo com histórico
+completo e o build do candidato, execute o comando imediatamente antes do envio.
+
+```sh
+node scripts/preflight-release.mjs check "$ACTIVE_COMMIT" "$receipt"
+```
+
+Uma divergência interrompe a verificação. Recupere o histórico, concilie as
+alterações e refaça o pacote. Só remova uma rota após revisão explícita.
+Se o serviço ou a revisão mudar, repita a captura e a comparação. Esse controle
+manual confere a presença dos arquivos, a revisão compilada e a ancestralidade.
+Ainda é necessário validar o comportamento das integrações e a compatibilidade
+com o banco. O painel permite upload direto, sem executar este comando.
