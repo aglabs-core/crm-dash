@@ -24,7 +24,7 @@ export type Receipt = {
 const legacyDeliveries = new Set(['delivered', 'opened', 'clicked', 'replied']);
 
 // O PostgreSQL preserva microssegundos. Date.parse sozinho empata eventos distintos.
-function instant(iso?: string | null) {
+export function instant(iso?: string | null) {
   if (!iso) return -Infinity;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return -Infinity;
