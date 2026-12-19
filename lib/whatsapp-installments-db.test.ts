@@ -19,7 +19,7 @@ test('WhatsApp requires an approved recipient, a current open boleto and an uncl
       values(1,1,current_date+3,current_date,'production',gen_random_uuid(),'A_RECEBER',now());`);
     const sql = await readFile('supabase/migrations/20261219001500_whatsapp_installment_reminders.sql','utf8');
     await db.exec(sql);
-    const reserve = async () => (await db.query('select * from crm_arrears.reserve_whatsapp()')).rows;
+    const reserve = async () => (await db.query<{attempt:string;milestone:number}>('select * from crm_arrears.reserve_whatsapp()')).rows;
     await db.exec(sql.replace("now() AT TIME ZONE 'America/Sao_Paulo'", "current_date + time '10:00'"));
     assert.deepEqual(await reserve(),[]);
     await db.exec("insert into crm_arrears.whatsapp_permissions(installment_id,recipient) select id,'5511900000001' from client_installments");
