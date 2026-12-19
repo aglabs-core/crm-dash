@@ -547,3 +547,41 @@ test('falha temporária seguida de clique ou nova devolução não fica oculta p
   assert.equal(x.por_origem[0].produto, null);
   assert.doesNotMatch(JSON.stringify(x), /identificador-privado|occurred_at/);
 });
+
+test('a mesma origem separa produtos e categorias sem depender da ordem dos envios', async () => {
+  const { store } = fakeStore();
+  const base: McpEmailRow = { direction: 'outbound', category: 'campanha', source_key: 'site:boas-vindas',
+    product: 'barberias', status: 'delivered', campaign_id: null, sent_at: NOW.toISOString(),
+    delivered_at: NOW.toISOString(), opened_at: null, clicked_at: null, replied_at: null };
+  const rows: McpEmailRow[] = [base, { ...base, product: 'BarberPro' }, { ...base, product: 'members' },
+    { ...base, category: 'automacao' }, { ...base, product: 'projeto-ficticio-sigiloso' },
+    { ...base, product: null }, { ...base, status: 'scheduled' }, { ...base, direction: 'inbound' }];
+  async function fetchGroups(items: McpEmailRow[], filters = {}) {
+    store.emailMessagesSince = async () => items;
+    const reply = await call('crm_funil_emails', filters, READER, store);
+    assert.doesNotMatch(JSON.stringify(reply), /projeto-ficticio-sigiloso/);
+    return reply.result!.structuredContent as Record<string, any>;
+  }
+  const data = await fetchGroups(rows);
+  assert.deepEqual(data.por_origem, (await fetchGroups([...rows].reverse())).por_origem);
+  assert.equal(data.grupos_de_origem, 4);
+  assert.equal(data.total.enviados, 6);
+  assert.equal(data.total.entregues, 6);
+  assert.equal(data.respostas_recebidas, 1);
+  assert.equal(data.agendados_na_janela, 1);
+  assert.deepEqual(data.por_origem.map((r: Record<string, unknown>) => [r.origem, r.produto, r.categoria, r.enviados]), [
+    [base.source_key, 'barberias', 'campanha', 2], [base.source_key, null, 'campanha', 2],
+    [base.source_key, 'barberias', 'automacao', 1], [base.source_key, 'members', 'campanha', 1],
+  ]);
+  const scoped = await fetchGroups(rows, { produto: 'members' });
+  assert.equal(scoped.grupos_de_origem, 1);
+  assert.equal(scoped.total.enviados, 1);
+  assert.equal(scoped.por_origem[0].produto, 'members');
+  const many = Array.from({ length: 18 }, (_, i) => ({ ...base, source_key: 'teste:' + String(i).padStart(2, '0') }));
+  const top = await fetchGroups(many);
+  assert.equal(top.total.enviados, 18);
+  assert.equal(top.grupos_de_origem, 18);
+  assert.equal(top.por_origem.length, 15);
+  assert.equal(top.por_origem[14].origem, 'teste:14');
+  assert.deepEqual(top.por_origem, (await fetchGroups([...many].reverse())).por_origem);
+});

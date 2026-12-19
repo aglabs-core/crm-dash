@@ -419,11 +419,15 @@ export const TOOLS: Tool[] = [
       });
       // O ledger também guarda agendamentos: existência do registro não prova envio.
       const outbound = rows.filter((r) => r.direction === 'outbound' && r.status !== 'scheduled');
-      const sources = new Map<string, McpEmailRow[]>();
+      // Uma integração pode servir vários produtos e categorias. Agrupe pela
+      // identidade que pode ser exibida, sem usar rótulos livres como chaves.
+      const sources = new Map<string, { origem: string; categoria: string; produto: string | null; rows: McpEmailRow[] }>();
       for (const r of outbound) {
-        const source = sources.get(r.source_key);
-        if (source) source.push(r);
-        else sources.set(r.source_key, [r]);
+        const produto = aggregateProduct(r.product);
+        const key = JSON.stringify([r.source_key, r.category, produto]);
+        const source = sources.get(key);
+        if (source) source.rows.push(r);
+        else sources.set(key, { origem: r.source_key, categoria: r.category, produto, rows: [r] });
       }
       return {
         consultado_em: now.toISOString(),
@@ -440,8 +444,11 @@ export const TOOLS: Tool[] = [
           const list = outbound.filter((r) => r.category === c);
           return list.length ? [[c, emailFunnel(list)]] : [];
         })),
-        por_origem: [...sources].sort((a, b) => b[1].length - a[1].length).slice(0, 15)
-          .map(([source, list]) => ({ origem: source, categoria: list[0].category, produto: aggregateProduct(list[0].product), ...emailFunnel(list) })),
+        grupos_de_origem: sources.size,
+        por_origem: [...sources]
+          .sort(([ka, a], [kb, b]) => b.rows.length - a.rows.length || (ka < kb ? -1 : ka > kb ? 1 : 0))
+          .slice(0, 15)
+          .map(([, { rows: list, ...source }]) => ({ ...source, ...emailFunnel(list) })),
         observacao: 'Agendados e datas futuras não contam como enviados. Aberturas e cliques são sinais. Uma devolução temporária precisa de recibo posterior. Falha definitiva prevalece sobre o sinal. As taxas de interação usam só o grupo entregue. Entregues com data exclui inferências de status legado.',
       };
     },
