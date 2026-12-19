@@ -1,8 +1,8 @@
 import { Agent, request } from 'node:https';
 
 export type InterEnvironment = 'sandbox' | 'production';
-type Scope = 'read' | 'write';
-type BankConfig = { environment: InterEnvironment; clientId: string; clientSecret: string; cert: string; key: string; account?: string };
+type Scope = 'boleto-cobranca.read' | 'boleto-cobranca.write' | 'cob.read' | 'cob.write' | 'pix.write';
+export type BankConfig = { environment: InterEnvironment; clientId: string; clientSecret: string; cert: string; key: string; account?: string };
 type Transport = (url: URL, options: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; data: unknown }>;
 type Token = { value: string; expiresAt: number };
 
@@ -58,7 +58,7 @@ function mtls(config: BankConfig): Transport {
   });
 }
 
-export function createInterBank(config: BankConfig, send: Transport = mtls(config)) {
+export function createInterRequester(config: BankConfig, send: Transport = mtls(config)) {
   const base = `https://${hosts[config.environment]}`;
   const tokens = new Map<Scope, Promise<Token>>();
 
@@ -70,7 +70,7 @@ export function createInterBank(config: BankConfig, send: Transport = mtls(confi
       if (tokens.get(scope) !== existing) return token(scope);
     }
     const grant = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret,
-      grant_type: 'client_credentials', scope: `boleto-cobranca.${scope}` });
+      grant_type: 'client_credentials', scope });
     const pending = (async () => {
       const res = await send(new URL('/oauth/v2/token', base), { method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: grant.toString() });
@@ -90,35 +90,41 @@ export function createInterBank(config: BankConfig, send: Transport = mtls(confi
     }
   }
 
-  async function api(path: string, scope: Scope, body?: object) {
-    const call = (access: Token) => send(new URL(`/cobranca/v3/cobrancas${path}`, base), {
-      method: body ? 'POST' : 'GET',
+  async function api(path: string, scope: Scope, method: 'GET' | 'POST' | 'PUT', body?: object, expectedStatus: number | number[] = 200) {
+    const call = (access: Token) => send(new URL(path, base), {
+      method,
       headers: { authorization: `Bearer ${access.value}`, accept: 'application/json',
         ...(config.account && { 'x-conta-corrente': config.account }), ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
     });
     const access = await token(scope);
     let response = await call(access);
-    if (response.status === 401 && scope === 'read') {
+    if (response.status === 401 && method === 'GET') {
       const current = tokens.get(scope);
       if (current && await current === access && tokens.get(scope) === current) tokens.delete(scope);
       response = await call(await token(scope));
     }
-    if (response.status !== 200) throw new InterHttpError(response.status);
+    if (![expectedStatus].flat().includes(response.status)) throw new InterHttpError(response.status);
     return response.data;
   }
 
+  return { api, token };
+}
+
+export function createInterBank(config: BankConfig, send: Transport = mtls(config)) {
+  const { api, token } = createInterRequester(config, send);
+  const charges = '/cobranca/v3/cobrancas';
   return {
-    prepareIssue: async () => { await token('write'); },
-    issue: (body: object) => api('', 'write', body),
+    prepareIssue: async () => { await token('boleto-cobranca.write'); },
+    issue: (body: object) => api(charges, 'boleto-cobranca.write', 'POST', body),
     get: (code: string) => {
       if (!interCode(code)) throw new Error('Invalid charge code');
-      return api(`/${code}`, 'read');
+      return api(charges + '/' + code, 'boleto-cobranca.read', 'GET');
     },
     findByReference: (reference: string, dueDate: string) => {
       const query = new URLSearchParams({ seuNumero: reference, tipoCobranca: 'SIMPLES', filtrarDataPor: 'VENCIMENTO',
         dataInicial: dueDate, dataFinal: dueDate, 'paginacao.itensPorPagina': '10' });
-      return api(`?${query}`, 'read');
+      return api(charges + '?' + query, 'boleto-cobranca.read', 'GET');
     },
   };
 }

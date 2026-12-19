@@ -110,5 +110,36 @@ test('Inter settles one installment atomically and derives outstanding status un
     assert.equal(await scalar("SELECT crm_bind_inter_charge('40000000-0000-4000-8000-000000000003',$1,'sandbox',$2,$3,100,'2099-02-05') AS result", [owner, issueRef, issueCode]), true);
     assert.equal(await reconcile({ code: issueCode, reference: issueRef, due: '2099-02-05' }), 'settled');
     assert.equal((await summary() as { billing_status: string }).billing_status, 'quitadas');
+
+    await db.exec('RESET ROLE');
+    await db.exec(await readFile('supabase/migrations/20261216013738_inter_pix_avulso.sql', 'utf8'));
+    await db.exec('SET ROLE service_role');
+    await assert.rejects(db.exec("INSERT INTO inter_pix_charges(user_id,contact_id,environment,amount,description) VALUES ('"+other+"','"+client+"','sandbox',120,'Sintética')"), /foreign key/);
+    const addPix = (payOwner: string, contact: string) => scalar(
+      "INSERT INTO inter_pix_charges(user_id,contact_id,environment,amount,description) VALUES ($1,$2,'sandbox',120,'Teste') RETURNING txid AS result", [payOwner, contact]);
+    const firstPix = await addPix(owner, client);
+    const secondPix = await addPix(other, foreign);
+    const e2e = 'E' + '1'.repeat(31);
+    const settle = (txid: unknown, amount = 120, environment = 'sandbox') => scalar(
+      "SELECT crm_settle_inter_pix($1,$2,$3,$4,'2026-12-15T15:29:04Z') AS result", [environment, txid, e2e, amount]);
+    assert.equal(await settle(firstPix, 119.99), 'amount_mismatch');
+    assert.equal(await settle(firstPix, 120, 'production'), 'unknown_charge');
+    assert.equal(await settle(firstPix), 'settled');
+    assert.equal(await settle(firstPix), 'duplicate');
+    assert.equal(await settle(secondPix), 'ledger_conflict');
+    assert.equal(await scalar("SELECT count(*)::int AS result FROM payment_transactions WHERE external_id LIKE 'pix:sandbox:%'"), 1);
+    assert.equal(await scalar('SELECT payment_id AS result FROM inter_pix_charges WHERE txid=$1', [secondPix]), null);
+    assert.equal(await scalar('SELECT contact_id AS result FROM payment_transactions WHERE external_id=$1', ['pix:sandbox:' + e2e]), client);
+    assert.equal(await scalar("SELECT count(*)::int AS result FROM crm_claim_inter_pix('production')"), 0);
+    assert.equal(await scalar("SELECT txid AS result FROM crm_claim_inter_pix('sandbox')"), secondPix);
+    assert.equal(await scalar("SELECT count(*)::int AS result FROM crm_claim_inter_pix('sandbox')"), 0);
+    await db.exec("UPDATE inter_pix_charges SET next_check_at=now()-interval '1 hour'");
+    assert.equal(await scalar("SELECT txid AS result FROM crm_claim_inter_pix('sandbox')"), secondPix);
+
+    await db.exec("SET ROLE authenticated; SET request.jwt.claim.sub='"+other+"'");
+    assert.equal(await scalar('SELECT count(*)::int AS result FROM inter_pix_charges WHERE txid=$1', [firstPix]), 0);
+    await assert.rejects(settle(secondPix), /permission denied/);
+    await assert.rejects(db.exec("SELECT * FROM crm_claim_inter_pix('sandbox')"), /permission denied/);
+
   } finally { await db.close(); }
 });
