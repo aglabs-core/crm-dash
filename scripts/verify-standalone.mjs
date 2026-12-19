@@ -11,6 +11,8 @@ const expected = process.argv[2];
 assert.match(expected ?? '', /^[0-9a-f]{40}$/, 'Pass the full commit used by next build');
 const cwd = resolve('.next/standalone');
 for (const file of ['server.js', '.next/server/app/api/health/route.js',
+  '.next/server/app/api/integrations/inter/pix/reconcile/route.js',
+  '.next/server/app/api/integrations/inter/pix/sweep/route.js',
   '.next/server/app/api/integrations/inter/reconcile/route.js']) {
   const entry = await stat(resolve(cwd, file));
   assert.ok(entry.isFile() && entry.size > 0, 'Required server entry missing');

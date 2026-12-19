@@ -1,5 +1,6 @@
 'use client';
 
+import { StripeLinks } from './StripeLinks';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency, formatDate } from '@/lib/format';
@@ -86,6 +87,7 @@ export function ClientInstallments({ contactId, showEmpty }: { contactId: string
         </div>
         <span>{formatCurrency(row.amount)}</span>
       </li>)}</ul>}
+      {!loading && !failed && showEmpty && <StripeLinks contact={contactId} rows={rows} reload={() => { setLoading(true); setPage(0); setVersion(v=>v+1); }} />}
       {(page > 0 || hasNext) && <div className="flex gap-2">
         <Button size="sm" variant="secondary" disabled={page === 0 || loading} onClick={() => changePage(page - 1)}>Anterior</Button>
         <Button size="sm" variant="secondary" disabled={!hasNext || loading} onClick={() => changePage(page + 1)}>Próxima</Button>
