@@ -49,6 +49,7 @@ import {
 import { ActivityTimeline } from '@/components/ActivityTimeline';
 import { ContactEmails } from '@/components/ContactEmails';
 import { ClientDocuments } from '@/components/ClientDocuments';
+import { ServiceImplementations } from '@/components/ServiceImplementations';
 import { ClientInstallments } from '@/components/ClientInstallments';
 import { accountActivationMeta, accountStatusMeta } from '@/lib/email-ledger';
 
@@ -237,6 +238,7 @@ export default function ContactDetail() {
         <div className="space-y-6 lg:col-span-2">
           <ContactEmails contactId={id} />
           <ClientDocuments key={id} contactId={id} ownerId={contact.user_id} />
+          {contact.user_id && <ServiceImplementations key={id} contactId={id} ownerId={contact.user_id} activities={activities} />}
           <ClientInstallments key={`installments-${id}`} contactId={id} showEmpty={isClient} />
           <Card>
             <CardHeader>
